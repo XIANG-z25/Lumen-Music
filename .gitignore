@@ -1,0 +1,66 @@
+# Miscellaneous
+*.class
+*.log
+*.pyc
+*.swp
+.DS_Store
+.atom/
+.build/
+.buildlog/
+.history
+.svn/
+.swiftpm/
+migrate_working_dir/
+
+# IDE & Editor
+*.iml
+*.ipr
+*.iws
+.idea/
+.vscode/
+
+# Flutter / Dart / Pub
+**/doc/api/
+**/ios/Flutter/.last_build_id
+**/ios/Flutter/Generated.xcconfig
+**/ios/Flutter/flutter_export_environment.sh
+**/ios/Flutter/ephemeral/
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+/build/
+/coverage/
+
+# Symbolication & Obfuscation
+app.*.symbols
+app.*.map.json
+
+# Android / Gradle / Signing secrets
+/android/.gradle/
+/android/.kotlin/
+/android/captures/
+/android/local.properties
+/android/gradlew
+/android/gradlew.bat
+/android/app/debug/
+/android/app/profile/
+/android/app/release/
+key.properties
+**/*.keystore
+**/*.jks
+
+# Windows build & runtime user data
+/windows/flutter/ephemeral/
+/data/
+*.user
+*.suo
+
+# Local release binaries & personal scripts
+/releases/
+/dist/
+/scratch/
+/scratch_migrated/
+/widget_preview/
+.widget_preview/

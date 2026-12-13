@@ -1,0 +1,592 @@
+import 'dart:io';
+
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:lumen_music/core/api/netease_client.dart';
+import 'package:lumen_music/core/audio/local_tag_parser.dart';
+import 'package:lumen_music/models/music_models.dart';
+import 'package:lumen_music/models/settings_models.dart';
+import 'package:lumen_music/providers/auth_provider.dart';
+import 'package:lumen_music/providers/library_provider.dart';
+import 'package:lumen_music/providers/player_provider.dart';
+import 'package:lumen_music/theme/apple_music_theme.dart';
+import 'package:lumen_music/ui/pages/artist_detail_page.dart';
+import 'package:lumen_music/ui/pages/lyrics_overlay.dart';
+import 'package:lumen_music/ui/pages/playlist_detail_page.dart';
+import 'package:lumen_music/ui/shell/mobile_shell.dart';
+import 'package:lumen_music/ui/widgets/album_art.dart';
+import 'package:lumen_music/ui/widgets/playlist_card.dart';
+import 'package:lumen_music/ui/widgets/queue_drawer.dart';
+
+class _DirectHttpOverrides extends HttpOverrides {}
+
+class _StubPlayerNotifier extends PlayerNotifier {
+  List<SongItem>? lastPlayedQueue;
+
+  @override
+  PlayerState build() => const PlayerState(
+        queue: [
+          SongItem(
+            id: 1,
+            name: 'Mobile Sample Track',
+            artists: [ArtistItem(id: 10, name: 'Sample Artist')],
+            album: AlbumItem(id: 20, name: 'Sample Album', picUrl: ''),
+            duration: Duration(minutes: 3, seconds: 45),
+          ),
+        ],
+        currentIndex: 0,
+        isPlaying: true,
+        actualQualityLabel: '无损 FLAC',
+      );
+
+  @override
+  Future<void> playQueue(List<SongItem> songs, {int initialIndex = 0}) async {
+    lastPlayedQueue = songs;
+    state = state.copyWith(
+      queue: songs,
+      currentIndex: initialIndex,
+      isPlaying: true,
+    );
+  }
+}
+
+class _StubAuthNotifier extends AuthNotifier {
+  @override
+  AuthState build() => const AuthState(
+        user: UserProfile(userId: 42, nickname: 'DemoUser', avatarUrl: ''),
+        playlists: [
+          PlaylistItem(
+            id: 999,
+            name: 'Demo喜欢的音乐',
+            coverImgUrl: '',
+            creatorUserId: 42,
+            creatorName: 'DemoUser',
+            specialType: 5,
+            trackCount: 368,
+          ),
+        ],
+        isLoading: false,
+      );
+}
+
+void main() {
+  test('LyricLine.parseLrc parses timestamps and translations', () {
+    const lrc = '[00:01.50]First line\n[00:12.00]Second line';
+    const tlyric = '[00:01.50]第一行\n[00:12.00]第二行';
+    final lines = LyricLine.parseLrc(lrc, tlyric: tlyric);
+
+    expect(lines.length, 2);
+    expect(lines[0].text, 'First line');
+    expect(lines[0].translation, '第一行');
+    expect(lines[0].timestamp, const Duration(milliseconds: 1500));
+    expect(lines[1].text, 'Second line');
+    expect(lines[1].translation, '第二行');
+  });
+
+  test('ShortcutBinding serializes and computes Win32 modifiers', () {
+    final defaults = ShortcutBinding.defaultBindings();
+    final playPause = defaults[ShortcutAction.playPause]!;
+
+    expect(playPause.displayText, 'Ctrl + Alt + Space');
+    expect(playPause.winVkCode, 0x20);
+    // MOD_CONTROL (0x2) | MOD_ALT (0x1) | MOD_NOREPEAT (0x4000)
+    expect(playPause.winModifiers, 0x4003);
+
+    final roundTrip = ShortcutBinding.fromJson(playPause.toJson());
+    expect(roundTrip, playPause);
+
+    final mapped = ShortcutBinding.mapLogicalKey(LogicalKeyboardKey.keyK);
+    expect(mapped?.vk, 0x4B);
+    expect(mapped?.label, 'K');
+  });
+
+  test('ThemePalette propagates custom accent in light and dark modes', () {
+    const customBlue = Color(0xFF0A84FF);
+    final light = ThemePalette.light(customBlue);
+    final dark = ThemePalette.dark(customBlue);
+
+    expect(light.isDark, isFalse);
+    expect(dark.isDark, isTrue);
+    expect(light.accent, customBlue);
+    expect(dark.accent, customBlue);
+    expect(light.windowBg, const Color(0xFFFFFFFF));
+    expect(dark.windowBg, const Color(0xFF1A1A1C));
+  });
+
+  test('LocalTagParser identifies audio extensions and SongItem round-trips', () {
+    expect(LocalTagParser.isSupportedAudioFile(r'D:\Music\test.flac'), isTrue);
+    expect(LocalTagParser.isSupportedAudioFile(r'D:\Music\test.MP3'), isTrue);
+    expect(LocalTagParser.isSupportedAudioFile(r'D:\Music\cover.jpg'), isFalse);
+
+    final idA = LocalTagParser.stableLocalSongId(r'D:\Music\A.flac');
+    final idB = LocalTagParser.stableLocalSongId(r'd:\music\a.flac');
+    expect(idA, isNegative);
+    expect(idA, equals(idB));
+
+    const song = SongItem(
+      id: -42,
+      name: 'Sample',
+      artists: [ArtistItem(id: 0, name: 'Artist')],
+      album: AlbumItem(id: 0, name: 'Album', picUrl: ''),
+      duration: Duration(seconds: 125),
+      localPath: r'D:\Music\Sample.flac',
+    );
+    final restored = SongItem.fromJson(song.toJson());
+    expect(restored.id, -42);
+    expect(restored.isLocal, isTrue);
+    expect(restored.localPath, r'D:\Music\Sample.flac');
+    expect(restored.duration, const Duration(seconds: 125));
+  });
+
+  test('NeteaseNetworkImage replaces Dart UA cleanly and falls back on non-200', () async {
+    await HttpOverrides.runWithHttpOverrides(() async {
+      final recordedHeaders = <String, List<String>>{};
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+
+      server.listen((req) async {
+        recordedHeaders['user-agent'] = req.headers['user-agent'] ?? const [];
+        recordedHeaders['referer'] = req.headers['referer'] ?? const [];
+        if (req.uri.queryParameters['param'] == '356y356') {
+          req.response.statusCode = HttpStatus.forbidden;
+          await req.response.close();
+          return;
+        }
+        req.response.statusCode = HttpStatus.ok;
+        req.response.add(<int>[0xFF, 0xD8, 0xFF, 0xE0]);
+        await req.response.close();
+      });
+
+      final base = 'http://127.0.0.1:${server.port}/cover.jpg';
+      final bytes = await NeteaseNetworkImage.fetchImageBytes(
+        '$base?param=356y356',
+        fallbackUrl: base,
+      );
+
+      expect(bytes, equals(<int>[0xFF, 0xD8, 0xFF, 0xE0]));
+      expect(recordedHeaders['referer'], equals(['https://music.163.com/']));
+      expect(recordedHeaders['user-agent'], hasLength(1));
+      expect(recordedHeaders['user-agent']!.single, startsWith('Mozilla/5.0'));
+      expect(recordedHeaders['user-agent']!.single, isNot(contains('Dart/')));
+    }, _DirectHttpOverrides());
+  });
+
+  test('AlbumItem.fromJson parses subscribed album metadata cleanly', () {
+    final album = AlbumItem.fromJson({
+      'id': 150498387,
+      'name': 'PUDDLE',
+      'picUrl': 'http://p3.music.126.net/sample.jpg',
+      'size': 5,
+      'publishTime': 1661702400000,
+      'company': 'himeuzu',
+      'briefDesc': 'Short album bio',
+      'artists': [
+        {'id': 53842778, 'name': 'ヒメウズ（himeuzu）'},
+      ],
+    });
+
+    expect(album.id, 150498387);
+    expect(album.name, 'PUDDLE');
+    expect(album.picUrl, 'https://p3.music.126.net/sample.jpg');
+    expect(album.artistName, 'ヒメウズ（himeuzu）');
+    expect(album.trackCount, 5);
+    expect(album.publishYear, '2022');
+    expect(album.description, 'Short album bio');
+    expect(album.company, 'himeuzu');
+  });
+
+  testWidgets('MobileShell renders iOS tabs, mini-player, library and search without overflow',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          playerProvider.overrideWith(_StubPlayerNotifier.new),
+          listenNowProvider.overrideWith(
+            (ref) async => const ListenNowData(
+              personalizedPlaylists: [
+                PlaylistItem(
+                  id: 1,
+                  name: '推荐歌单 1',
+                  coverImgUrl: '',
+                  creatorName: '创建者 1',
+                ),
+                PlaylistItem(
+                  id: 2,
+                  name: '推荐歌单 2',
+                  coverImgUrl: '',
+                  creatorName: '创建者 2',
+                ),
+                PlaylistItem(
+                  id: 3,
+                  name: '推荐歌单 3',
+                  coverImgUrl: '',
+                  creatorName: '创建者 3',
+                ),
+                PlaylistItem(
+                  id: 4,
+                  name: '推荐歌单 4',
+                  coverImgUrl: '',
+                  creatorName: '创建者 4',
+                ),
+                PlaylistItem(
+                  id: 5,
+                  name: '推荐歌单 5',
+                  coverImgUrl: '',
+                  creatorName: '创建者 5',
+                ),
+              ],
+              dailySongs: [
+                SongItem(
+                  id: 101,
+                  name: '每日推荐歌曲',
+                  artists: [ArtistItem(id: 1, name: '歌手 A')],
+                  album: AlbumItem(id: 2, name: '专辑 A', picUrl: ''),
+                  duration: Duration(minutes: 4),
+                ),
+              ],
+              newSongs: [],
+            ),
+          ),
+          topListsProvider.overrideWith(
+            (ref) async => const [
+              PlaylistItem(id: 11, name: '飙升榜', coverImgUrl: ''),
+              PlaylistItem(id: 12, name: '新歌榜', coverImgUrl: ''),
+            ],
+          ),
+        ],
+        child: MaterialApp(
+          theme: AppleMusicTheme.light(),
+          home: const MobileShell(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('现在就听'), findsAtLeastNWidgets(2));
+    expect(find.text('浏览'), findsOneWidget);
+    expect(find.text('资料库'), findsOneWidget);
+    expect(find.text('搜索'), findsOneWidget);
+    expect(find.text('Mobile Sample Track'), findsOneWidget);
+
+    final fourthCardBox = tester.getRect(find.byType(PlaylistCard).at(3));
+    expect(fourthCardBox.width, lessThan(110));
+    expect(390 - fourthCardBox.left, greaterThan(fourthCardBox.width * 0.5));
+
+    await tester.tap(find.text('资料库').last);
+    await tester.pumpAndSettle();
+    expect(find.text('我喜欢的音乐'), findsOneWidget);
+    expect(find.text('我创建的歌单'), findsOneWidget);
+    expect(find.text('我收藏的歌单'), findsOneWidget);
+    expect(find.text('我收藏的专辑'), findsOneWidget);
+    expect(find.text('最近播放'), findsOneWidget);
+    expect(find.text('本地音乐'), findsOneWidget);
+
+    await tester.tap(find.text('我收藏的专辑'));
+    await tester.pumpAndSettle();
+    expect(find.text('返回'), findsOneWidget);
+
+    await tester.tap(find.text('搜索').last);
+    await tester.pumpAndSettle();
+    expect(find.text('热门搜索'), findsOneWidget);
+
+    await tester.tap(find.text('浏览').last);
+    await tester.pumpAndSettle();
+    expect(find.text('飙升榜'), findsOneWidget);
+
+    await tester.tap(find.text('Mobile Sample Track'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    final openingTop = tester.getTopLeft(find.byType(LyricsOverlay)).dy;
+    expect(openingTop, greaterThan(0));
+    expect(openingTop, lessThan(844));
+
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.byType(LyricsOverlay)).dy, closeTo(0, 0.5));
+    expect(
+      find.descendant(
+        of: find.byType(LyricsOverlay),
+        matching: find.text('Sample Artist'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('无损 FLAC'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('显示歌词'));
+    await tester.pumpAndSettle();
+    expect(find.text('暂无歌词'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('待播清单'));
+    await tester.pumpAndSettle();
+    expect(find.byType(LyricsOverlay), findsOneWidget);
+    expect(find.byType(QueueDrawer), findsOneWidget);
+    expect(
+      tester.widget<QueueDrawer>(find.byType(QueueDrawer)).darkGlass,
+      isTrue,
+    );
+    expect(
+      tester.getTopLeft(find.byType(QueueDrawer)).dy,
+      greaterThan(tester.getTopLeft(find.byType(LyricsOverlay)).dy),
+    );
+
+    await tester.tap(find.byIcon(CupertinoIcons.xmark));
+    await tester.pumpAndSettle();
+    expect(find.byType(QueueDrawer), findsNothing);
+    expect(find.byType(LyricsOverlay), findsOneWidget);
+
+    await tester.tap(find.byTooltip('收起歌词视图'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    final closingTop = tester.getTopLeft(find.byType(LyricsOverlay)).dy;
+    expect(closingTop, greaterThan(0));
+    expect(closingTop, lessThan(844));
+
+    await tester.pumpAndSettle();
+    expect(find.byType(LyricsOverlay), findsNothing);
+  });
+
+  testWidgets('MobileShell supports double-tap shortcuts, 3-column browse and compact window',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final stubPlayer = _StubPlayerNotifier();
+    const dailySong = SongItem(
+      id: 101,
+      name: '每日推荐测试曲目',
+      artists: [ArtistItem(id: 1, name: '歌手 A')],
+      album: AlbumItem(id: 2, name: '专辑 A', picUrl: ''),
+      duration: Duration(minutes: 4),
+    );
+    const favPlaylist = PlaylistItem(
+      id: 999,
+      name: 'Demo喜欢的音乐',
+      coverImgUrl: '',
+      creatorUserId: 42,
+      creatorName: 'DemoUser',
+      specialType: 5,
+      trackCount: 1,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          playerProvider.overrideWith(() => stubPlayer),
+          authProvider.overrideWith(_StubAuthNotifier.new),
+          listenNowProvider.overrideWith(
+            (ref) async => const ListenNowData(
+              personalizedPlaylists: [
+                PlaylistItem(id: 1, name: '歌单 1', coverImgUrl: ''),
+              ],
+              dailySongs: [dailySong],
+              newSongs: [],
+            ),
+          ),
+          topListsProvider.overrideWith(
+            (ref) async => const [
+              PlaylistItem(id: 11, name: '飙升榜', coverImgUrl: ''),
+              PlaylistItem(id: 12, name: '新歌榜', coverImgUrl: ''),
+              PlaylistItem(id: 13, name: '原创榜', coverImgUrl: ''),
+              PlaylistItem(id: 14, name: '热歌榜', coverImgUrl: ''),
+            ],
+          ),
+          playlistDetailProvider.overrideWith(
+            (ref, playlistId) async => const PlaylistDetailResult(
+              playlist: favPlaylist,
+              tracks: [dailySong],
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          theme: AppleMusicTheme.light(),
+          home: const MobileShell(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Verify Browse renders 3 columns per row cleanly on 390dp width.
+    await tester.tap(find.text('浏览').last);
+    await tester.pumpAndSettle();
+    final card1Top = tester.getTopLeft(find.byType(PlaylistCard).at(0)).dy;
+    final card3Top = tester.getTopLeft(find.byType(PlaylistCard).at(2)).dy;
+    expect(card1Top, closeTo(card3Top, 0.5));
+    expect(tester.getSize(find.byType(PlaylistCard).at(0)).width, lessThan(120));
+
+    // Double-tap "搜索" navigates to Search and focuses the search bar.
+    await tester.tap(find.text('搜索').last);
+    await tester.pump();
+    await tester.tap(find.text('搜索').last);
+    await tester.pumpAndSettle();
+    final textField = tester.widget<TextField>(find.byType(TextField));
+    expect(textField.focusNode?.hasFocus, isTrue);
+
+    // Double-tap "资料库" jumps straight into "我喜欢的音乐" playlist detail.
+    await tester.tap(find.text('资料库').last);
+    await tester.pump();
+    await tester.tap(find.text('资料库').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Demo喜欢的音乐'), findsOneWidget);
+
+    // Double-tap "现在就听" starts playing daily recommended songs.
+    await tester.tap(find.text('现在就听').last);
+    await tester.pump();
+    await tester.tap(find.text('现在就听').last);
+    await tester.pumpAndSettle();
+    expect(stubPlayer.lastPlayedQueue, equals(const [dailySong]));
+
+    // Simulate Xiaomi HyperOS compact freeform floating window (300x450).
+    tester.view.physicalSize = const Size(300, 450);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('每日推荐测试曲目').last);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Artist/Album menus, intros, search results and player artist tap navigate cleanly',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    const sampleArtist = ArtistItem(
+      id: 10,
+      name: 'Sample Artist',
+      briefDesc: '这是歌手简介摘要文本。',
+      alias: ['示例别名'],
+      musicSize: 120,
+      albumSize: 8,
+    );
+    const sampleAlbum = AlbumItem(
+      id: 20,
+      name: 'Sample Album',
+      picUrl: '',
+      artistName: 'Sample Artist',
+      artists: [sampleArtist],
+      trackCount: 10,
+      publishTimeMs: 1700000000000,
+      description: '这是完整的专辑简介说明。',
+      company: 'Lumen Records',
+    );
+    const sampleSong = SongItem(
+      id: 1,
+      name: 'Mobile Sample Track',
+      artists: [sampleArtist],
+      album: sampleAlbum,
+      duration: Duration(minutes: 3, seconds: 45),
+    );
+    const playlist = PlaylistItem(
+      id: 999,
+      name: 'Demo喜欢的音乐',
+      coverImgUrl: '',
+      creatorUserId: 42,
+      creatorName: 'DemoUser',
+      specialType: 5,
+      trackCount: 1,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          playerProvider.overrideWith(_StubPlayerNotifier.new),
+          authProvider.overrideWith(_StubAuthNotifier.new),
+          listenNowProvider.overrideWith(
+            (ref) async => const ListenNowData(
+              personalizedPlaylists: [playlist],
+              dailySongs: [sampleSong],
+              newSongs: [],
+            ),
+          ),
+          playlistDetailProvider.overrideWith(
+            (ref, id) async => const PlaylistDetailResult(
+              playlist: playlist,
+              tracks: [sampleSong],
+            ),
+          ),
+          artistDetailProvider.overrideWith(
+            (ref, id) async => const ArtistDetailResult(
+              artist: sampleArtist,
+              hotSongs: [sampleSong],
+              albums: [sampleAlbum],
+              introductions: [
+                ArtistIntroSection(title: '主要成就', text: '代表作品广受好评'),
+              ],
+            ),
+          ),
+          albumDetailProvider.overrideWith(
+            (ref, id) async => const AlbumDetailResult(
+              album: sampleAlbum,
+              tracks: [sampleSong],
+            ),
+          ),
+          searchResultsProvider.overrideWith(
+            (ref, q) async => const SearchResults(
+              songs: [sampleSong],
+              playlists: [playlist],
+              artists: [sampleArtist],
+              albums: [sampleAlbum],
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          theme: AppleMusicTheme.light(),
+          home: const MobileShell(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Open Now Playing and tap the artist name directly -> jumps to ArtistDetailPage.
+    await tester.tap(find.text('Mobile Sample Track').last);
+    await tester.pumpAndSettle();
+    expect(find.byType(LyricsOverlay), findsOneWidget);
+
+    await tester.tap(
+      find.descendant(
+        of: find.byType(LyricsOverlay),
+        matching: find.text('Sample Artist'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ArtistDetailPage), findsOneWidget);
+    expect(find.text('歌手简介'), findsOneWidget);
+    expect(find.text('热门歌曲'), findsOneWidget);
+    expect(find.text('热门专辑'), findsOneWidget);
+
+    // Expand full artist bio sheet.
+    await tester.tap(find.text('查看详情 ›'));
+    await tester.pumpAndSettle();
+    expect(find.text('主要成就'), findsOneWidget);
+    Navigator.of(tester.element(find.text('主要成就'))).pop();
+    await tester.pumpAndSettle();
+
+    // Open song context sheet -> navigate to AlbumDetailPage.
+    await tester.tap(find.byTooltip('更多操作').first);
+    await tester.pumpAndSettle();
+    expect(find.text('专辑 · Sample Album'), findsOneWidget);
+    expect(find.text('艺人 · Sample Artist'), findsOneWidget);
+    await tester.tap(find.text('专辑 · Sample Album'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlbumDetailPage), findsOneWidget);
+    expect(find.text('专辑简介'), findsOneWidget);
+
+    // Search shows Artist, Album, Playlist, and Song sections.
+    await tester.tap(find.text('搜索').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Sample');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(find.text('艺人'), findsOneWidget);
+    expect(find.text('专辑'), findsOneWidget);
+    expect(find.text('相关歌单'), findsOneWidget);
+    expect(find.text('单曲'), findsOneWidget);
+  });
+}

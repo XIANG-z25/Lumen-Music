@@ -1,0 +1,734 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui';
+
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/system/android_system_service.dart';
+import '../../providers/auth_provider.dart';
+import '../../providers/library_provider.dart';
+import '../../providers/navigation_provider.dart';
+import '../../providers/player_provider.dart';
+import '../../theme/apple_music_theme.dart';
+import '../pages/artist_detail_page.dart';
+import '../pages/browse_page.dart';
+import '../pages/created_playlists_page.dart';
+import '../pages/listen_now_page.dart';
+import '../pages/local_music_page.dart';
+import '../pages/login_dialog.dart';
+import '../pages/lyrics_overlay.dart';
+import '../pages/mobile_library_home_page.dart';
+import '../pages/playlist_detail_page.dart';
+import '../pages/recent_played_page.dart';
+import '../pages/search_page.dart';
+import '../pages/settings_page.dart';
+import '../pages/subscribed_collections_page.dart';
+import '../widgets/album_art.dart';
+import '../widgets/queue_drawer.dart';
+import '../widgets/smooth_page_switcher.dart';
+
+class MobileShell extends ConsumerStatefulWidget {
+  const MobileShell({super.key});
+
+  @override
+  ConsumerState<MobileShell> createState() => _MobileShellState();
+}
+
+class _MobileShellState extends ConsumerState<MobileShell> {
+  @override
+  void initState() {
+    super.initState();
+    AndroidAudioService.instance.setOpenNowPlayingHandler(_openNowPlayingIfReady);
+  }
+
+  @override
+  void dispose() {
+    AndroidAudioService.instance.setOpenNowPlayingHandler(null);
+    super.dispose();
+  }
+
+  void _openNowPlayingIfReady() {
+    if (!mounted) return;
+    if (ref.read(playerProvider).currentSong != null) {
+      ref.read(navigationProvider.notifier).toggleLyricsOverlay(true);
+    }
+  }
+
+  int _tabIndexFor(AppSection section) {
+    return switch (section) {
+      AppSection.listenNow => 0,
+      AppSection.browse => 1,
+      AppSection.search => 3,
+      AppSection.libraryHome ||
+      AppSection.favorites ||
+      AppSection.createdPlaylists ||
+      AppSection.subscribedPlaylists ||
+      AppSection.subscribedAlbums ||
+      AppSection.recentPlayed ||
+      AppSection.localMusic ||
+      AppSection.playlist ||
+      AppSection.album ||
+      AppSection.artist ||
+      AppSection.settings =>
+        2,
+    };
+  }
+
+  void _onSelectTab(int index) {
+    final notifier = ref.read(navigationProvider.notifier);
+    switch (index) {
+      case 0:
+        notifier.goToSection(AppSection.listenNow);
+      case 1:
+        notifier.goToSection(AppSection.browse);
+      case 2:
+        notifier.goToSection(AppSection.libraryHome);
+      case 3:
+        notifier.goToSection(AppSection.search);
+    }
+  }
+
+  void _onDoubleTapTab(int index) {
+    switch (index) {
+      case 0:
+        unawaited(_handleDoubleTapListenNow());
+      case 2:
+        _handleDoubleTapLibrary();
+      case 3:
+        ref.read(navigationProvider.notifier).requestSearchFocus();
+    }
+  }
+
+  Future<void> _handleDoubleTapListenNow() async {
+    ref.read(navigationProvider.notifier).goToSection(AppSection.listenNow);
+    final auth = ref.read(authProvider);
+    final current = ref.read(listenNowProvider).asData?.value;
+    if (current != null && current.dailySongs.isNotEmpty) {
+      await ref
+          .read(playerProvider.notifier)
+          .playQueue(current.dailySongs, initialIndex: 0);
+      if (mounted) showAppToast(context, '开始播放每日推荐');
+      return;
+    }
+    if (!auth.isLoggedIn && !auth.isLoading) {
+      if (!mounted) return;
+      showAppToast(context, '请先登录后播放每日推荐');
+      await showDialog<bool>(
+        context: context,
+        builder: (_) => const LoginDialog(),
+      );
+      return;
+    }
+    if (mounted) showAppToast(context, '正在加载每日推荐...');
+    try {
+      final data = await ref.read(listenNowProvider.future);
+      if (!mounted) return;
+      if (data.dailySongs.isNotEmpty) {
+        await ref
+            .read(playerProvider.notifier)
+            .playQueue(data.dailySongs, initialIndex: 0);
+        if (mounted) showAppToast(context, '开始播放每日推荐');
+      } else {
+        showAppToast(context, '暂无每日推荐歌曲');
+      }
+    } catch (_) {
+      if (mounted) showAppToast(context, '加载每日推荐失败');
+    }
+  }
+
+  void _handleDoubleTapLibrary() {
+    final nav = ref.read(navigationProvider.notifier);
+    nav.goToSection(AppSection.libraryHome);
+    final auth = ref.read(authProvider);
+    final fav = auth.favoritePlaylist;
+    if (fav != null) {
+      nav.openPlaylist(fav.id, title: fav.name);
+      return;
+    }
+    if (auth.isLoading) {
+      showAppToast(context, '正在同步「我喜欢的音乐」...');
+      return;
+    }
+    showAppToast(context, '请先登录查看「我喜欢的音乐」');
+    showDialog<bool>(
+      context: context,
+      builder: (_) => const LoginDialog(),
+    );
+  }
+
+  Widget _buildMainContent(NavigationState nav) {
+    return switch (nav.section) {
+      AppSection.listenNow => const ListenNowPage(),
+      AppSection.browse => const BrowsePage(),
+      AppSection.search => SearchPage(query: nav.searchQuery),
+      AppSection.libraryHome => const MobileLibraryHomePage(),
+      AppSection.createdPlaylists => const CreatedPlaylistsPage(),
+      AppSection.subscribedPlaylists => const SubscribedPlaylistsPage(),
+      AppSection.subscribedAlbums => const SubscribedAlbumsPage(),
+      AppSection.recentPlayed => const RecentPlayedPage(),
+      AppSection.localMusic => const LocalMusicPage(),
+      AppSection.settings => const SettingsPage(),
+      AppSection.favorites || AppSection.playlist => nav.selectedPlaylistId != null
+          ? PlaylistDetailPage(playlistId: nav.selectedPlaylistId!)
+          : const MobileLibraryHomePage(),
+      AppSection.album => nav.selectedAlbumId != null
+          ? AlbumDetailPage(albumId: nav.selectedAlbumId!)
+          : const MobileLibraryHomePage(),
+      AppSection.artist => nav.selectedArtistId != null
+          ? ArtistDetailPage(artistId: nav.selectedArtistId!)
+          : const MobileLibraryHomePage(),
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final nav = ref.watch(navigationProvider);
+    final hasSong =
+        ref.watch(playerProvider.select((s) => s.currentSong != null));
+
+    ref.listen<String?>(
+      playerProvider.select((s) => s.errorMessage),
+      (prev, next) {
+        if (next != null && next != prev) {
+          showAppToast(context, next);
+          ref.read(playerProvider.notifier).clearError();
+        }
+      },
+    );
+
+    final tabIndex = _tabIndexFor(nav.section);
+
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        final curNav = ref.read(navigationProvider);
+        final notifier = ref.read(navigationProvider.notifier);
+        if (curNav.showQueueDrawer) {
+          notifier.toggleQueueDrawer(false);
+          return;
+        }
+        if (curNav.showLyricsOverlay) {
+          notifier.toggleLyricsOverlay(false);
+          return;
+        }
+        if (curNav.canGoBack) {
+          notifier.goBack();
+          return;
+        }
+        SystemNavigator.pop();
+      },
+      child: Scaffold(
+        backgroundColor: p.windowBg,
+        body: Stack(
+          children: [
+            Column(
+              children: [
+                Expanded(
+                  child: SafeArea(
+                    bottom: false,
+                    child: SmoothPageSwitcher(
+                      pageKey: ValueKey<String>(nav.contentKey),
+                      transition: nav.transition,
+                      child: _buildMainContent(nav),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+
+            // Bottom floating iOS Apple Music Mini-Player + Frosted Tab Bar
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (hasSong) const _MobileMiniPlayerBar(),
+                  _IosBottomTabBar(
+                    currentIndex: tabIndex,
+                    onTap: _onSelectTab,
+                    onDoubleTap: _onDoubleTapTab,
+                  ),
+                ],
+              ),
+            ),
+
+            Positioned.fill(
+              child: _SlideSheetOverlay(
+                visible: nav.showLyricsOverlay,
+                onDismiss: () => ref
+                    .read(navigationProvider.notifier)
+                    .toggleLyricsOverlay(false),
+                scrimMaxAlpha: 0.5,
+                enableDragDismiss: true,
+                startCornerRadius: 26,
+                endCornerRadius: 0,
+                child: const LyricsOverlay(),
+              ),
+            ),
+
+            Positioned.fill(
+              child: _SlideSheetOverlay(
+                visible: nav.showQueueDrawer,
+                onDismiss: () => ref
+                    .read(navigationProvider.notifier)
+                    .toggleQueueDrawer(false),
+                dismissOnScrimTap: true,
+                enableDragDismiss: true,
+                heightFactor: 0.72,
+                startCornerRadius: 20,
+                endCornerRadius: 20,
+                child: QueueDrawer(darkGlass: nav.showLyricsOverlay),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MobileMiniPlayerBar extends ConsumerWidget {
+  const _MobileMiniPlayerBar();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.palette;
+    final song = ref.watch(playerProvider.select((s) => s.currentSong));
+    final isPlaying = ref.watch(playerProvider.select((s) => s.isPlaying));
+    final isBuffering = ref.watch(playerProvider.select((s) => s.isBuffering));
+    final loadingStatus =
+        ref.watch(playerProvider.select((s) => s.loadingStatus));
+    final position = ref.watch(playerProvider.select((s) => s.position));
+    final duration = ref.watch(playerProvider.select((s) => s.duration));
+
+    if (song == null) return const SizedBox.shrink();
+
+    final progress = duration.inMilliseconds > 0
+        ? (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0)
+        : 0.0;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+      child: GestureDetector(
+        onTap: () =>
+            ref.read(navigationProvider.notifier).toggleLyricsOverlay(true),
+        onHorizontalDragEnd: (details) {
+          final vx = details.primaryVelocity ?? 0;
+          if (vx < -280) {
+            ref.read(playerProvider.notifier).next();
+          } else if (vx > 280) {
+            ref.read(playerProvider.notifier).previous();
+          }
+        },
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: p.isDark ? 0.42 : 0.14),
+                blurRadius: 18,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+              child: Container(
+                color: p.topBarBg.withValues(alpha: p.isDark ? 0.88 : 0.92),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
+                      child: Row(
+                        children: [
+                          AlbumArt(
+                            url: song.coverUrl,
+                            size: 42,
+                            borderRadius: 8,
+                          ),
+                          const SizedBox(width: 11),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  song.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    color: p.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 1),
+                                Text(
+                                  loadingStatus ?? song.artistNames,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: loadingStatus != null
+                                        ? p.accent
+                                        : p.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (isBuffering)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 10),
+                              child: CupertinoActivityIndicator(radius: 9),
+                            )
+                          else
+                            IconButton(
+                              onPressed: () => ref
+                                  .read(playerProvider.notifier)
+                                  .togglePlayPause(),
+                              icon: Icon(
+                                isPlaying
+                                    ? CupertinoIcons.pause_fill
+                                    : CupertinoIcons.play_fill,
+                                size: 22,
+                                color: p.textPrimary,
+                              ),
+                            ),
+                          IconButton(
+                            onPressed: () =>
+                                ref.read(playerProvider.notifier).next(),
+                            icon: Icon(
+                              CupertinoIcons.forward_fill,
+                              size: 20,
+                              color: p.textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    SizedBox(
+                      height: 2,
+                      width: double.infinity,
+                      child: Stack(
+                        children: [
+                          Container(color: p.divider),
+                          FractionallySizedBox(
+                            widthFactor: progress,
+                            child: Container(color: p.accent),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _IosBottomTabBar extends StatefulWidget {
+  final int currentIndex;
+  final ValueChanged<int> onTap;
+  final ValueChanged<int> onDoubleTap;
+
+  const _IosBottomTabBar({
+    required this.currentIndex,
+    required this.onTap,
+    required this.onDoubleTap,
+  });
+
+  @override
+  State<_IosBottomTabBar> createState() => _IosBottomTabBarState();
+}
+
+class _IosBottomTabBarState extends State<_IosBottomTabBar> {
+  int? _lastTappedIndex;
+  DateTime? _lastTapTime;
+
+  void _handleTabTap(int index) {
+    final now = DateTime.now();
+    final isDoubleTap = _lastTappedIndex == index &&
+        _lastTapTime != null &&
+        now.difference(_lastTapTime!) <= const Duration(milliseconds: 350);
+    if (isDoubleTap) {
+      _lastTappedIndex = null;
+      _lastTapTime = null;
+      widget.onDoubleTap(index);
+    } else {
+      _lastTappedIndex = index;
+      _lastTapTime = now;
+      widget.onTap(index);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    const items = [
+      (icon: CupertinoIcons.play_circle_fill, label: '现在就听'),
+      (icon: CupertinoIcons.square_grid_2x2_fill, label: '浏览'),
+      (icon: CupertinoIcons.music_albums_fill, label: '资料库'),
+      (icon: CupertinoIcons.search, label: '搜索'),
+    ];
+
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+        child: Container(
+          decoration: BoxDecoration(
+            color: p.sidebarBg.withValues(alpha: p.isDark ? 0.88 : 0.94),
+            border: Border(top: BorderSide(color: p.divider)),
+          ),
+          child: SafeArea(
+            top: false,
+            child: SizedBox(
+              height: 56,
+              child: Row(
+                children: [
+                  for (var i = 0; i < items.length; i++)
+                    Expanded(
+                      child: InkWell(
+                        onTap: () => _handleTabTap(i),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              items[i].icon,
+                              size: 22,
+                              color: i == widget.currentIndex
+                                  ? p.accent
+                                  : p.textSecondary,
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              items[i].label,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: i == widget.currentIndex
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                                color: i == widget.currentIndex
+                                    ? p.accent
+                                    : p.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Animated iOS-style bottom sheet overlay used for Now Playing and Queue.
+class _SlideSheetOverlay extends StatefulWidget {
+  final bool visible;
+  final VoidCallback onDismiss;
+  final double scrimMaxAlpha;
+  final bool dismissOnScrimTap;
+  final bool enableDragDismiss;
+  final double? heightFactor;
+  final double startCornerRadius;
+  final double endCornerRadius;
+  final Widget child;
+
+  const _SlideSheetOverlay({
+    required this.visible,
+    required this.onDismiss,
+    required this.child,
+    this.scrimMaxAlpha = 0.45,
+    this.dismissOnScrimTap = false,
+    this.enableDragDismiss = false,
+    this.heightFactor,
+    this.startCornerRadius = 24,
+    this.endCornerRadius = 0,
+  });
+
+  @override
+  State<_SlideSheetOverlay> createState() => _SlideSheetOverlayState();
+}
+
+class _SlideSheetOverlayState extends State<_SlideSheetOverlay>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  bool _isOpening = true;
+  bool _useLinearCurve = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 360),
+      reverseDuration: const Duration(milliseconds: 300),
+      value: widget.visible ? 1.0 : 0.0,
+    );
+    _controller.addStatusListener((status) {
+      if (status == AnimationStatus.dismissed ||
+          status == AnimationStatus.completed) {
+        _useLinearCurve = false;
+        if (mounted) setState(() {});
+      }
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _SlideSheetOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.visible != oldWidget.visible) {
+      if (widget.visible) {
+        _useLinearCurve = false;
+        _isOpening = true;
+        _controller.forward();
+      } else {
+        _isOpening = false;
+        _controller.reverse();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  double get _curvedValue {
+    final v = _controller.value;
+    if (_useLinearCurve) return v;
+    return _isOpening
+        ? Curves.easeOutQuart.transform(v)
+        : 1.0 - Curves.easeOutCubic.transform(1.0 - v);
+  }
+
+  void _handleVerticalDragUpdate(DragUpdateDetails details, double dragRange) {
+    if (!widget.enableDragDismiss || !widget.visible) return;
+    final delta = details.primaryDelta ?? 0;
+    if (_controller.value >= 1.0 && delta <= 0) return;
+    if (!_useLinearCurve) {
+      _useLinearCurve = true;
+    }
+    _controller.value = (_controller.value - delta / dragRange).clamp(0.0, 1.0);
+  }
+
+  void _handleVerticalDragEnd(DragEndDetails details) {
+    if (!widget.enableDragDismiss || !widget.visible || !_useLinearCurve) {
+      return;
+    }
+    final velocity = details.primaryVelocity ?? 0;
+    if (velocity > 420 || _controller.value < 0.78) {
+      widget.onDismiss();
+    } else {
+      _controller.animateTo(
+        1.0,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.visible && _controller.isDismissed) {
+      return const IgnorePointer(ignoring: true, child: SizedBox.shrink());
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final sheetHeight = widget.heightFactor != null
+            ? constraints.maxHeight * widget.heightFactor!
+            : constraints.maxHeight;
+        final dragRange = math.max(240.0, sheetHeight);
+
+        return IgnorePointer(
+          ignoring: !widget.visible,
+          child: AnimatedBuilder(
+            animation: _controller,
+            child: widget.child,
+            builder: (context, child) {
+              final t = _curvedValue.clamp(0.0, 1.0);
+              final radius = lerpDouble(
+                widget.startCornerRadius,
+                widget.endCornerRadius,
+                t,
+              )!;
+
+              Widget sheet = ClipRRect(
+                borderRadius: BorderRadius.vertical(
+                  top: Radius.circular(radius),
+                ),
+                child: child,
+              );
+
+              if (widget.heightFactor != null) {
+                sheet = SizedBox(
+                  height: sheetHeight,
+                  width: double.infinity,
+                  child: sheet,
+                );
+              }
+
+              if (widget.enableDragDismiss) {
+                sheet = GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onVerticalDragUpdate: (d) =>
+                      _handleVerticalDragUpdate(d, dragRange),
+                  onVerticalDragEnd: _handleVerticalDragEnd,
+                  child: sheet,
+                );
+              }
+
+              final scrim = ColoredBox(
+                color: Colors.black.withValues(
+                  alpha: widget.scrimMaxAlpha * t,
+                ),
+              );
+
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (widget.dismissOnScrimTap)
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: widget.onDismiss,
+                      child: scrim,
+                    )
+                  else
+                    IgnorePointer(child: scrim),
+                  Align(
+                    alignment: Alignment.bottomCenter,
+                    child: FractionalTranslation(
+                      translation: Offset(0, 1.0 - t),
+                      child: sheet,
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+}
