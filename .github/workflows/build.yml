@@ -45,6 +45,15 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Ensure unzip is available on Windows
+        shell: pwsh
+        run: |
+          $gitUsrBin = Join-Path (Split-Path (Split-Path (Get-Command git).Source)) 'usr\bin'
+          if (Test-Path (Join-Path $gitUsrBin 'unzip.exe')) {
+            $gitUsrBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          } elseif (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
+            choco install unzip -y --no-progress
+          }
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
