@@ -11,6 +11,7 @@ enum AppSection {
   subscribedAlbums,
   recentPlayed,
   localMusic,
+  cloudDrive,
   playlist,
   album,
   artist,

@@ -58,6 +58,12 @@ final artistDetailProvider =
   return NeteaseClient.instance.getArtistDetail(artistId);
 });
 
+final cloudDriveProvider = FutureProvider<CloudDriveData>((ref) async {
+  final userId = ref.watch(authProvider.select((a) => a.user?.userId));
+  if (userId == null) return const CloudDriveData();
+  return NeteaseClient.instance.getCloudSongs();
+});
+
 class SearchResults {
   final List<SongItem> songs;
   final List<PlaylistItem> playlists;

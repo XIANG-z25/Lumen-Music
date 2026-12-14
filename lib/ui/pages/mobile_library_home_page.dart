@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers/auth_provider.dart';
+import '../../providers/library_provider.dart';
 import '../../providers/local_music_provider.dart';
 import '../../providers/navigation_provider.dart';
 import '../../theme/apple_music_theme.dart';
@@ -20,6 +21,9 @@ class MobileLibraryHomePage extends ConsumerWidget {
     final p = context.palette;
     final auth = ref.watch(authProvider);
     final local = ref.watch(localMusicProvider);
+    final cloudCount = auth.isLoggedIn
+        ? ref.watch(cloudDriveProvider).asData?.value.items.length
+        : null;
     final hPad = responsiveHorizontalPadding(context);
 
     final localCount =
@@ -122,6 +126,15 @@ class MobileLibraryHomePage extends ConsumerWidget {
                 onTap: () => ref
                     .read(navigationProvider.notifier)
                     .pushSection(AppSection.localMusic),
+              ),
+              Divider(color: p.divider, height: 1, indent: 50),
+              _LibraryMenuRow(
+                icon: CupertinoIcons.cloud_fill,
+                label: '我的云盘',
+                countText: cloudCount != null ? '$cloudCount' : null,
+                onTap: () => ref
+                    .read(navigationProvider.notifier)
+                    .pushSection(AppSection.cloudDrive),
               ),
             ],
           ),

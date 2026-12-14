@@ -15,6 +15,7 @@ import '../../providers/player_provider.dart';
 import '../../theme/apple_music_theme.dart';
 import '../pages/artist_detail_page.dart';
 import '../pages/browse_page.dart';
+import '../pages/cloud_drive_page.dart';
 import '../pages/created_playlists_page.dart';
 import '../pages/listen_now_page.dart';
 import '../pages/local_music_page.dart';
@@ -69,6 +70,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       AppSection.subscribedAlbums ||
       AppSection.recentPlayed ||
       AppSection.localMusic ||
+      AppSection.cloudDrive ||
       AppSection.playlist ||
       AppSection.album ||
       AppSection.artist ||
@@ -170,6 +172,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       AppSection.subscribedAlbums => const SubscribedAlbumsPage(),
       AppSection.recentPlayed => const RecentPlayedPage(),
       AppSection.localMusic => const LocalMusicPage(),
+      AppSection.cloudDrive => const CloudDrivePage(),
       AppSection.settings => const SettingsPage(),
       AppSection.favorites || AppSection.playlist => nav.selectedPlaylistId != null
           ? PlaylistDetailPage(playlistId: nav.selectedPlaylistId!)

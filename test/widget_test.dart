@@ -15,6 +15,7 @@ import 'package:lumen_music/providers/library_provider.dart';
 import 'package:lumen_music/providers/player_provider.dart';
 import 'package:lumen_music/theme/apple_music_theme.dart';
 import 'package:lumen_music/ui/pages/artist_detail_page.dart';
+import 'package:lumen_music/ui/pages/cloud_drive_page.dart';
 import 'package:lumen_music/ui/pages/lyrics_overlay.dart';
 import 'package:lumen_music/ui/pages/playlist_detail_page.dart';
 import 'package:lumen_music/ui/shell/mobile_shell.dart';
@@ -288,6 +289,11 @@ void main() {
     expect(find.text('我收藏的专辑'), findsOneWidget);
     expect(find.text('最近播放'), findsOneWidget);
     expect(find.text('本地音乐'), findsOneWidget);
+    expect(find.text('我的云盘'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('我的云盘')).dy,
+      greaterThan(tester.getTopLeft(find.text('本地音乐')).dy),
+    );
 
     await tester.tap(find.text('我收藏的专辑'));
     await tester.pumpAndSettle();
@@ -588,5 +594,152 @@ void main() {
     expect(find.text('专辑'), findsOneWidget);
     expect(find.text('相关歌单'), findsOneWidget);
     expect(find.text('单曲'), findsOneWidget);
+  });
+
+  test('CloudSongItem.fromJson handles matched and unmatched cloud tracks cleanly', () {
+    final matched = CloudSongItem.fromJson({
+      'songId': 1001,
+      'fileName': 'track.flac',
+      'fileSize': 31457280,
+      'bitrate': 999,
+      'addTime': 1700000000000,
+      'simpleSong': {
+        'id': 1001,
+        'name': 'Official Cloud Track',
+        'ar': [
+          {'id': 11, 'name': 'Cloud Artist'},
+        ],
+        'al': {
+          'id': 22,
+          'name': 'Cloud Album',
+          'picUrl': 'http://p1.music.126.net/cloud.jpg',
+        },
+        'dt': 210000,
+        'fee': 1,
+      },
+    });
+    expect(matched.song.id, 1001);
+    expect(matched.song.name, 'Official Cloud Track');
+    expect(matched.song.artistNames, 'Cloud Artist');
+    expect(matched.song.album.name, 'Cloud Album');
+    expect(matched.song.album.picUrl, 'https://p1.music.126.net/cloud.jpg');
+    expect(matched.song.fee, 0);
+    expect(matched.isMatched, isTrue);
+    expect(matched.qualityBadge, '无损 · 30.0 MB');
+
+    final unmatched = CloudSongItem.fromJson({
+      'songId': 2002,
+      'songName': '',
+      'artist': 'Independent Singer',
+      'album': '',
+      'fileName': 'Private Demo.mp3',
+      'fileSize': 5242880,
+      'bitrate': 320,
+      'simpleSong': <String, dynamic>{},
+    });
+    expect(unmatched.song.id, 2002);
+    expect(unmatched.song.name, 'Private Demo');
+    expect(unmatched.song.artistNames, 'Independent Singer');
+    expect(unmatched.song.album.name, '云盘音乐');
+    expect(unmatched.isMatched, isFalse);
+    expect(unmatched.qualityBadge, '320k · 5.0 MB');
+
+    const cloudData = CloudDriveData(
+      count: 2,
+      usedSizeBytes: 1073741824,
+      maxSizeBytes: 10737418240,
+      items: [],
+    );
+    expect(cloudData.formattedUsedSize, '1.00 GB');
+    expect(cloudData.formattedMaxSize, '10.00 GB');
+    expect(cloudData.usageRatio, closeTo(0.1, 0.0001));
+  });
+
+  testWidgets('CloudDrivePage renders capacity, filters, plays and navigates from Library',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final stubPlayer = _StubPlayerNotifier();
+    const cloudSongA = SongItem(
+      id: 301,
+      name: 'Cloud Lossless Demo',
+      artists: [ArtistItem(id: 1, name: 'Artist Alpha')],
+      album: AlbumItem(id: 2, name: 'Album Alpha', picUrl: ''),
+      duration: Duration(minutes: 4, seconds: 10),
+    );
+    const cloudSongB = SongItem(
+      id: 302,
+      name: 'Acoustic Session',
+      artists: [ArtistItem(id: 0, name: 'Artist Beta')],
+      album: AlbumItem(id: 0, name: '云盘音乐', picUrl: ''),
+      duration: Duration(minutes: 3, seconds: 5),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          playerProvider.overrideWith(() => stubPlayer),
+          authProvider.overrideWith(_StubAuthNotifier.new),
+          listenNowProvider.overrideWith(
+            (ref) async => const ListenNowData(
+              personalizedPlaylists: [],
+              dailySongs: [],
+              newSongs: [],
+            ),
+          ),
+          cloudDriveProvider.overrideWith(
+            (ref) async => const CloudDriveData(
+              count: 2,
+              usedSizeBytes: 536870912,
+              maxSizeBytes: 10737418240,
+              items: [
+                CloudSongItem(
+                  song: cloudSongA,
+                  fileName: 'Cloud Lossless Demo.flac',
+                  fileSize: 31457280,
+                  bitrate: 999,
+                ),
+                CloudSongItem(
+                  song: cloudSongB,
+                  fileName: 'Acoustic Session.mp3',
+                  fileSize: 7340032,
+                  bitrate: 320,
+                  isMatched: false,
+                ),
+              ],
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          theme: AppleMusicTheme.light(),
+          home: const MobileShell(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('资料库').last);
+    await tester.pumpAndSettle();
+    expect(find.text('我的云盘'), findsOneWidget);
+    await tester.tap(find.text('我的云盘'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(CloudDrivePage), findsOneWidget);
+    expect(find.text('2 首云盘歌曲'), findsOneWidget);
+    expect(find.text('云盘容量：已用 512.0 MB / 10.00 GB'), findsOneWidget);
+    expect(find.text('Cloud Lossless Demo'), findsOneWidget);
+    expect(find.text('Acoustic Session'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'Acoustic');
+    await tester.pumpAndSettle();
+    expect(find.text('Cloud Lossless Demo'), findsNothing);
+    expect(find.text('Acoustic Session'), findsOneWidget);
+
+    await tester.tap(find.text('播放全部'));
+    await tester.pumpAndSettle();
+    expect(stubPlayer.lastPlayedQueue, equals(const [cloudSongB]));
+    expect(tester.takeException(), isNull);
   });
 }

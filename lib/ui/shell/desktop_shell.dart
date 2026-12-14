@@ -17,6 +17,7 @@ import '../../providers/settings_provider.dart';
 import '../../theme/apple_music_theme.dart';
 import '../pages/artist_detail_page.dart';
 import '../pages/browse_page.dart';
+import '../pages/cloud_drive_page.dart';
 import '../pages/created_playlists_page.dart';
 import '../pages/listen_now_page.dart';
 import '../pages/local_music_page.dart';
@@ -463,6 +464,14 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                         .read(navigationProvider.notifier)
                         .goToSection(AppSection.localMusic),
                   ),
+                  _SidebarNavItem(
+                    icon: CupertinoIcons.cloud_fill,
+                    label: '我的云盘',
+                    selected: nav.section == AppSection.cloudDrive,
+                    onTap: () => ref
+                        .read(navigationProvider.notifier)
+                        .goToSection(AppSection.cloudDrive),
+                  ),
                 ],
               ),
             ),
@@ -640,6 +649,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
       AppSection.subscribedAlbums => const SubscribedAlbumsPage(),
       AppSection.recentPlayed => const RecentPlayedPage(),
       AppSection.localMusic => const LocalMusicPage(),
+      AppSection.cloudDrive => const CloudDrivePage(),
       AppSection.settings => const SettingsPage(),
       AppSection.favorites || AppSection.playlist => nav.selectedPlaylistId != null
           ? PlaylistDetailPage(playlistId: nav.selectedPlaylistId!)

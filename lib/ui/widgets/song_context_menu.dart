@@ -24,6 +24,7 @@ Future<void> showSongContextMenu({
   int? removablePlaylistId,
   bool isLocalList = false,
   VoidCallback? onRemoveLocal,
+  VoidCallback? onRemoveFromCloud,
 }) async {
   if (isMobileUi(context)) {
     await _showMobileSongActionSheet(
@@ -33,6 +34,7 @@ Future<void> showSongContextMenu({
       removablePlaylistId: removablePlaylistId,
       isLocalList: isLocalList,
       onRemoveLocal: onRemoveLocal,
+      onRemoveFromCloud: onRemoveFromCloud,
     );
     return;
   }
@@ -58,6 +60,7 @@ Future<void> showSongContextMenu({
       removablePlaylistId: removablePlaylistId,
       isLocalList: isLocalList,
       onRemoveLocal: onRemoveLocal,
+      onRemoveFromCloud: onRemoveFromCloud,
       onDismiss: dismiss,
     ),
   );
@@ -72,6 +75,7 @@ Future<void> _showMobileSongActionSheet({
   int? removablePlaylistId,
   bool isLocalList = false,
   VoidCallback? onRemoveLocal,
+  VoidCallback? onRemoveFromCloud,
 }) async {
   final auth = ref.read(authProvider);
   final localNotifier = ref.read(localMusicProvider.notifier);
@@ -447,6 +451,15 @@ Future<void> _showMobileSongActionSheet({
                         onRemoveLocal();
                       },
                     ),
+                  if (onRemoveFromCloud != null)
+                    _MobileActionTile(
+                      icon: CupertinoIcons.trash,
+                      label: '从云盘移除',
+                      onTap: () {
+                        Navigator.of(sheetCtx).pop();
+                        onRemoveFromCloud();
+                      },
+                    ),
                 ],
               ),
             ),
@@ -506,6 +519,7 @@ class _SongContextMenuOverlay extends StatefulWidget {
   final int? removablePlaylistId;
   final bool isLocalList;
   final VoidCallback? onRemoveLocal;
+  final VoidCallback? onRemoveFromCloud;
   final VoidCallback onDismiss;
 
   const _SongContextMenuOverlay({
@@ -516,6 +530,7 @@ class _SongContextMenuOverlay extends StatefulWidget {
     required this.removablePlaylistId,
     required this.isLocalList,
     required this.onRemoveLocal,
+    required this.onRemoveFromCloud,
     required this.onDismiss,
   });
 
@@ -875,6 +890,17 @@ class _SongContextMenuOverlayState extends State<_SongContextMenuOverlay> {
                           },
                         ),
                     ],
+                    if (widget.onRemoveFromCloud != null)
+                      _ContextMenuTile(
+                        icon: CupertinoIcons.trash,
+                        label: '从云盘移除',
+                        onHover: () =>
+                            setState(() => _submenu = _SubmenuType.none),
+                        onTap: () {
+                          widget.onDismiss();
+                          widget.onRemoveFromCloud!();
+                        },
+                      ),
                   ],
                 ),
               ),

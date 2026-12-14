@@ -358,3 +358,171 @@ class LyricLine {
     return (min * 60 + sec) * 1000 + frac;
   }
 }
+
+int _parseFlexibleInt(dynamic value, [int fallback = 0]) {
+  if (value is int) return value;
+  if (value is num) return value.toInt();
+  if (value is String) return int.tryParse(value.trim()) ?? fallback;
+  return fallback;
+}
+
+String _stripAudioExtension(String fileName) {
+  final dot = fileName.lastIndexOf('.');
+  if (dot <= 0) return fileName;
+  final ext = fileName.substring(dot + 1).toLowerCase();
+  const audioExts = {'mp3', 'flac', 'wav', 'aac', 'm4a', 'ogg', 'ape', 'wma', 'alac'};
+  return audioExts.contains(ext) ? fileName.substring(0, dot) : fileName;
+}
+
+class CloudSongItem {
+  final SongItem song;
+  final String fileName;
+  final int fileSize;
+  final int bitrate;
+  final int addTimeMs;
+  final bool isMatched;
+
+  const CloudSongItem({
+    required this.song,
+    this.fileName = '',
+    this.fileSize = 0,
+    this.bitrate = 0,
+    this.addTimeMs = 0,
+    this.isMatched = true,
+  });
+
+  int get kbps => bitrate > 10000 ? (bitrate / 1000).round() : bitrate;
+
+  String get formattedFileSize => formatStorageBytes(fileSize);
+
+  String get qualityBadge {
+    final lowerName = fileName.toLowerCase();
+    final quality = (kbps >= 700 ||
+            lowerName.endsWith('.flac') ||
+            lowerName.endsWith('.wav') ||
+            lowerName.endsWith('.ape') ||
+            lowerName.endsWith('.alac'))
+        ? '无损'
+        : (kbps >= 300 ? '320k' : (kbps > 0 ? '${kbps}k' : ''));
+    final size = fileSize > 0 ? formattedFileSize : '';
+    if (quality.isNotEmpty && size.isNotEmpty) return '$quality · $size';
+    if (quality.isNotEmpty) return quality;
+    return size;
+  }
+
+  factory CloudSongItem.fromJson(Map<String, dynamic> json) {
+    final simple = json['simpleSong'] is Map<String, dynamic>
+        ? json['simpleSong'] as Map<String, dynamic>
+        : const <String, dynamic>{};
+    final outerId = _parseFlexibleInt(json['songId']);
+    final simpleId = _parseFlexibleInt(simple['id']);
+    final id = simpleId > 0 ? simpleId : outerId;
+
+    final fileName = (json['fileName']?.toString() ?? '').trim();
+    final simpleName = (simple['name']?.toString() ?? '').trim();
+    final outerName = (json['songName']?.toString() ?? '').trim();
+    final fallbackFileTitle = _stripAudioExtension(fileName).trim();
+    final title = simpleName.isNotEmpty
+        ? simpleName
+        : (outerName.isNotEmpty
+            ? outerName
+            : (fallbackFileTitle.isNotEmpty ? fallbackFileTitle : '未知云盘歌曲'));
+
+    final rawArtists =
+        (simple['ar'] ?? simple['artists']) as List<dynamic>? ?? const [];
+    final parsedArtists = rawArtists
+        .whereType<Map<String, dynamic>>()
+        .map(ArtistItem.fromJson)
+        .where((a) => a.name.isNotEmpty)
+        .toList();
+    final outerArtist = (json['artist']?.toString() ?? '').trim();
+    if (parsedArtists.isEmpty &&
+        outerArtist.isNotEmpty &&
+        outerArtist != '未知') {
+      parsedArtists.add(ArtistItem(id: 0, name: outerArtist));
+    }
+
+    final rawAlbum =
+        (simple['al'] ?? simple['album']) as Map<String, dynamic>? ??
+            const <String, dynamic>{};
+    final parsedAlbum = rawAlbum.isNotEmpty ? AlbumItem.fromJson(rawAlbum) : null;
+    final outerAlbum = (json['album']?.toString() ?? '').trim();
+    final rawCover = (parsedAlbum?.picUrl.isNotEmpty == true
+            ? parsedAlbum!.picUrl
+            : (json['coverUrl']?.toString() ?? ''))
+        .trim()
+        .replaceFirst('http://', 'https://');
+    final albumName = (parsedAlbum != null &&
+            parsedAlbum.name.isNotEmpty &&
+            parsedAlbum.name != '未知专辑')
+        ? parsedAlbum.name
+        : (outerAlbum.isNotEmpty && outerAlbum != '未知' ? outerAlbum : '云盘音乐');
+
+    final album = AlbumItem(
+      id: parsedAlbum?.id ?? 0,
+      name: albumName,
+      picUrl: rawCover,
+      artistName: parsedArtists.map((a) => a.name).join(' / '),
+      artists: parsedArtists,
+      trackCount: parsedAlbum?.trackCount ?? 0,
+      publishTimeMs: parsedAlbum?.publishTimeMs ?? 0,
+      description: parsedAlbum?.description ?? '',
+      company: parsedAlbum?.company ?? '',
+    );
+
+    final durationMs = _parseFlexibleInt(
+      simple['dt'] ?? simple['duration'] ?? json['duration'],
+    );
+
+    return CloudSongItem(
+      song: SongItem(
+        id: id,
+        name: title,
+        artists: parsedArtists,
+        album: album,
+        duration: Duration(milliseconds: durationMs),
+        fee: 0,
+      ),
+      fileName: fileName,
+      fileSize: _parseFlexibleInt(json['fileSize']),
+      bitrate: _parseFlexibleInt(json['bitrate']),
+      addTimeMs: _parseFlexibleInt(json['addTime']),
+      isMatched: simpleId > 0 && rawArtists.isNotEmpty,
+    );
+  }
+}
+
+class CloudDriveData {
+  final int count;
+  final int usedSizeBytes;
+  final int maxSizeBytes;
+  final List<CloudSongItem> items;
+
+  const CloudDriveData({
+    this.count = 0,
+    this.usedSizeBytes = 0,
+    this.maxSizeBytes = 0,
+    this.items = const [],
+  });
+
+  String get formattedUsedSize => formatStorageBytes(usedSizeBytes);
+  String get formattedMaxSize => formatStorageBytes(maxSizeBytes);
+
+  double get usageRatio {
+    if (maxSizeBytes <= 0 || usedSizeBytes <= 0) return 0;
+    return (usedSizeBytes / maxSizeBytes).clamp(0.0, 1.0);
+  }
+}
+
+String formatStorageBytes(int bytes) {
+  if (bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  var value = bytes.toDouble();
+  var idx = 0;
+  while (value >= 1024 && idx < units.length - 1) {
+    value /= 1024;
+    idx++;
+  }
+  final decimals = idx <= 1 ? 0 : (idx >= 3 ? 2 : 1);
+  return '${value.toStringAsFixed(decimals)} ${units[idx]}';
+}

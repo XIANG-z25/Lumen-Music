@@ -672,6 +672,92 @@ class NeteaseClient {
   }
 
   // ---------------------------------------------------------------------------
+  // Cloud Drive (我的云盘)
+  // ---------------------------------------------------------------------------
+
+  Future<CloudDriveData> getCloudSongs({int pageSize = 200}) async {
+    final allItems = <CloudSongItem>[];
+    var offset = 0;
+    var count = 0;
+    var usedBytes = 0;
+    var maxBytes = 0;
+
+    int parseBytes(dynamic raw) {
+      if (raw is int) return raw;
+      if (raw is num) return raw.toInt();
+      if (raw is String) return int.tryParse(raw.trim()) ?? 0;
+      return 0;
+    }
+
+    while (offset < 5000) {
+      final res = await _weapiPost('/weapi/v1/cloud/get', {
+        'limit': pageSize,
+        'offset': offset,
+      });
+      final code = (res['code'] as num?)?.toInt() ?? -1;
+      if (code != 200 && offset == 0) {
+        final msg = res['message']?.toString() ?? res['msg']?.toString();
+        throw Exception(
+          msg?.isNotEmpty == true ? msg : '获取云盘歌曲失败 ($code)',
+        );
+      }
+
+      if (offset == 0) {
+        count = parseBytes(res['count']);
+        usedBytes = parseBytes(res['size']);
+        maxBytes = parseBytes(res['maxSize']);
+      }
+
+      final data = res['data'] as List<dynamic>? ?? const [];
+      if (data.isEmpty) break;
+
+      for (final raw in data) {
+        if (raw is Map<String, dynamic>) {
+          final parsed = CloudSongItem.fromJson(raw);
+          if (parsed.song.id > 0) {
+            allItems.add(parsed);
+          }
+        }
+      }
+
+      final hasMore = res['hasMore'] == true;
+      offset += data.length;
+      if (!hasMore || (count > 0 && allItems.length >= count)) {
+        break;
+      }
+    }
+
+    return CloudDriveData(
+      count: count > 0 ? count : allItems.length,
+      usedSizeBytes: usedBytes,
+      maxSizeBytes: maxBytes,
+      items: allItems,
+    );
+  }
+
+  Future<({bool ok, String? error})> deleteCloudSongs(List<int> songIds) async {
+    if (songIds.isEmpty) {
+      return (ok: false, error: '未选择要移除的云盘歌曲');
+    }
+    try {
+      final res = await _weapiPost('/weapi/cloud/del', {
+        'songIds': songIds,
+      });
+      final code = (res['code'] as num?)?.toInt() ?? -1;
+      if (code == 200) {
+        return (ok: true, error: null);
+      }
+      final msg = res['message']?.toString() ?? res['msg']?.toString();
+      return (
+        ok: false,
+        error: msg?.isNotEmpty == true ? msg : '删除云盘歌曲失败 ($code)',
+      );
+    } catch (e) {
+      return (ok: false, error: '删除云盘歌曲异常: $e');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // Search
   // ---------------------------------------------------------------------------
 
