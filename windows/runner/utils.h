@@ -16,4 +16,10 @@ std::string Utf8FromUtf16(const wchar_t* utf16_string);
 // encoded in UTF-8. Returns an empty std::vector<std::string> on failure.
 std::vector<std::string> GetCommandLineArguments();
 
+// Exits the current process cleanly and arms a short Win32 watchdog thread so
+// detached plugin/audio threads or DllMain locks cannot leave a zombie process.
+[[noreturn]] void TerminateCurrentProcessWithWatchdog(
+    unsigned long exit_code,
+    unsigned long watchdog_delay_ms);
+
 #endif  // RUNNER_UTILS_H_

@@ -14,6 +14,8 @@
 #include <flutter/standard_method_codec.h>
 
 #include "resource.h"
+#include "single_instance.h"
+#include "utils.h"
 
 namespace {
 
@@ -221,25 +223,12 @@ bool WindowsTray::HandleMessage(HWND hwnd,
   }
 
   if (message == WM_TIMER && wparam == kExitTimeoutTimerId) {
-    LogTray("Exit timeout fallback fired -> terminating process cleanly");
-    Dispose();
-    if (::IsWindow(hwnd)) {
-      ::ShowWindow(hwnd, SW_HIDE);
-    }
-    ::ExitProcess(EXIT_SUCCESS);
+    ExitAppProcess(hwnd,
+                   "Exit timeout fallback fired -> terminating process cleanly");
   }
 
   if (message == kWmTrayExitApp) {
-    exiting_ = true;
-    LogTray("kWmTrayExitApp tearing down window");
-    Dispose();
-    if (::IsWindow(hwnd)) {
-      ::ShowWindow(hwnd, SW_HIDE);
-      ::DestroyWindow(hwnd);
-    }
-    ::PostQuitMessage(0);
-    *result = 0;
-    return true;
+    ExitAppProcess(hwnd, "kWmTrayExitApp terminating process cleanly");
   }
 
   if (message == WM_CLOSE && !exiting_ && minimize_to_tray_) {
@@ -521,4 +510,16 @@ void WindowsTray::LogTray(const std::string& line) const {
       << std::setfill('0') << st.wMinute << ":" << std::setw(2)
       << std::setfill('0') << st.wSecond << "." << std::setw(3)
       << std::setfill('0') << st.wMilliseconds << "] " << line << "\n";
+}
+
+[[noreturn]] void WindowsTray::ExitAppProcess(HWND hwnd, const char* reason) {
+  exiting_ = true;
+  LogTray(reason);
+  Dispose();
+  if (hwnd && ::IsWindow(hwnd)) {
+    SingleInstance::UntagWindow(hwnd);
+    ::ShowWindow(hwnd, SW_HIDE);
+  }
+  SingleInstance::ReleaseActiveLock();
+  TerminateCurrentProcessWithWatchdog(EXIT_SUCCESS, 350);
 }

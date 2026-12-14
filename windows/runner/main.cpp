@@ -10,7 +10,14 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
   SingleInstance single_instance;
   if (!single_instance.AcquireLock()) {
-    SingleInstance::ActivateExistingWindow();
+    if (!SingleInstance::ActivateExistingWindow() &&
+        !single_instance.AcquireLock()) {
+      ::MessageBoxW(
+          nullptr,
+          L"\u68c0\u6d4b\u5230\u540e\u53f0\u5df2\u6709 Lumen Music \u8fdb\u7a0b\u672a\u6b63\u5e38\u54cd\u5e94\u7a97\u53e3\uff0c\u8bf7\u5728\u4efb\u52a1\u7ba1\u7406\u5668\u4e2d\u7ed3\u675f lumen_music.exe \u540e\u91cd\u8bd5\u3002",
+          L"Lumen Music",
+          MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+    }
     return EXIT_SUCCESS;
   }
 
@@ -47,5 +54,5 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   single_instance.Release();
   ::CoUninitialize();
-  ::ExitProcess(EXIT_SUCCESS);
+  TerminateCurrentProcessWithWatchdog(EXIT_SUCCESS, 350);
 }

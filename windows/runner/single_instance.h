@@ -24,15 +24,26 @@ class SingleInstance {
       return err != ERROR_ACCESS_DENIED;
     }
     if (err == ERROR_ALREADY_EXISTS) {
+      Release();
       return false;
     }
+    active_instance_ = this;
     return true;
   }
 
   void Release() {
+    if (active_instance_ == this) {
+      active_instance_ = nullptr;
+    }
     if (mutex_ != nullptr) {
       ::CloseHandle(mutex_);
       mutex_ = nullptr;
+    }
+  }
+
+  static void ReleaseActiveLock() {
+    if (active_instance_ != nullptr) {
+      active_instance_->Release();
     }
   }
 
@@ -108,6 +119,7 @@ class SingleInstance {
   }
 
   HANDLE mutex_ = nullptr;
+  static inline SingleInstance* active_instance_ = nullptr;
 };
 
 #endif  // RUNNER_SINGLE_INSTANCE_H_

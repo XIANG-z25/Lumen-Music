@@ -5,7 +5,33 @@
 #include <stdio.h>
 #include <windows.h>
 
+#include <cstdint>
 #include <iostream>
+
+namespace {
+
+DWORD WINAPI ForceTerminateWatchdogProc(LPVOID param) {
+  const DWORD delay_ms =
+      static_cast<DWORD>(reinterpret_cast<uintptr_t>(param));
+  ::Sleep(delay_ms);
+  ::TerminateProcess(::GetCurrentProcess(), EXIT_SUCCESS);
+  return 0;
+}
+
+}  // namespace
+
+[[noreturn]] void TerminateCurrentProcessWithWatchdog(
+    unsigned long exit_code,
+    unsigned long watchdog_delay_ms) {
+  HANDLE thread = ::CreateThread(
+      nullptr, 0, &ForceTerminateWatchdogProc,
+      reinterpret_cast<LPVOID>(static_cast<uintptr_t>(watchdog_delay_ms)), 0,
+      nullptr);
+  if (thread != nullptr) {
+    ::CloseHandle(thread);
+  }
+  ::ExitProcess(exit_code);
+}
 
 void CreateAndAttachConsole() {
   if (::AllocConsole()) {

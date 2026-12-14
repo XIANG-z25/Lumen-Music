@@ -51,6 +51,7 @@ class WindowsTray {
   void ShowContextMenu();
   void NotifyDartAction(const std::string& action);
   void LogTray(const std::string& line) const;
+  [[noreturn]] void ExitAppProcess(HWND hwnd, const char* reason);
 
   HWND hwnd_ = nullptr;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
