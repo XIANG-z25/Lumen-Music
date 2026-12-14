@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -86,6 +87,7 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "scanMediaAudio" -> handleScanMediaAudio(result)
                 "pickFolder" -> handlePickFolder(result)
+                "openUrl" -> handleOpenUrl(call.argument<String>("url"), result)
                 else -> result.notImplemented()
             }
         }
@@ -229,6 +231,23 @@ class MainActivity : FlutterActivity() {
                     )
                 }
             }
+        }
+    }
+
+    private fun handleOpenUrl(url: String?, result: MethodChannel.Result) {
+        val trimmed = url?.trim() ?: ""
+        if (!trimmed.startsWith("https://") && !trimmed.startsWith("http://")) {
+            result.success(false)
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(trimmed)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            result.success(true)
+        } catch (_: Throwable) {
+            result.success(false)
         }
     }
 

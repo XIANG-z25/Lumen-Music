@@ -18,6 +18,7 @@ import 'package:lumen_music/ui/pages/artist_detail_page.dart';
 import 'package:lumen_music/ui/pages/cloud_drive_page.dart';
 import 'package:lumen_music/ui/pages/lyrics_overlay.dart';
 import 'package:lumen_music/ui/pages/playlist_detail_page.dart';
+import 'package:lumen_music/ui/pages/settings_page.dart';
 import 'package:lumen_music/ui/shell/mobile_shell.dart';
 import 'package:lumen_music/ui/widgets/album_art.dart';
 import 'package:lumen_music/ui/widgets/playlist_card.dart';
@@ -740,6 +741,45 @@ void main() {
     await tester.tap(find.text('播放全部'));
     await tester.pumpAndSettle();
     expect(stubPlayer.lastPlayedQueue, equals(const [cloudSongB]));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('SettingsPage renders GitHub repository link and bottom disclaimer cleanly',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          playerProvider.overrideWith(_StubPlayerNotifier.new),
+          authProvider.overrideWith(_StubAuthNotifier.new),
+        ],
+        child: MaterialApp(
+          theme: AppleMusicTheme.light(),
+          home: const Scaffold(body: SettingsPage()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final listFinder = find.byType(ListView);
+    await tester.dragUntilVisible(
+      find.text('免责声明'),
+      listFinder,
+      const Offset(0, -400),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('关于与开源'), findsOneWidget);
+    expect(find.text('Lumen Music v1.0.1'), findsOneWidget);
+    expect(find.text('https://github.com/lbh66600/Lumen-Music'), findsOneWidget);
+    expect(find.text('免责声明'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('免责声明')).dy,
+      greaterThan(tester.getTopLeft(find.text('关于与开源')).dy),
+    );
     expect(tester.takeException(), isNull);
   });
 }

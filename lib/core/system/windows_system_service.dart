@@ -32,4 +32,16 @@ class WindowsSystemService {
       return false;
     }
   }
+
+  static Future<bool> openUrl(String url) async {
+    if (!Platform.isWindows || url.trim().isEmpty) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('openUrl', {
+        'url': url.trim(),
+      });
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
 }

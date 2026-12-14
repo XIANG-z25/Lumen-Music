@@ -24,6 +24,7 @@ class WindowsSystemChannel {
  private:
   std::string PickFolder(const std::string& title) const;
   bool RevealFile(const std::string& path) const;
+  bool OpenUrl(const std::string& url) const;
 
   HWND hwnd_ = nullptr;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;

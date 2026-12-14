@@ -82,6 +82,18 @@ class AndroidSystemService {
       return null;
     }
   }
+
+  static Future<bool> openUrl(String url) async {
+    if (!Platform.isAndroid || url.trim().isEmpty) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('openUrl', {
+        'url': url.trim(),
+      });
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
 }
 
 class AndroidAudioService {

@@ -85,6 +85,20 @@ void WindowsSystemChannel::Initialize(HWND hwnd,
           return;
         }
 
+        if (call.method_name() == "openUrl") {
+          std::string url;
+          if (args) {
+            const auto it = args->find(flutter::EncodableValue("url"));
+            if (it != args->end()) {
+              if (const auto* val = std::get_if<std::string>(&it->second)) {
+                url = *val;
+              }
+            }
+          }
+          result->Success(flutter::EncodableValue(OpenUrl(url)));
+          return;
+        }
+
         result->NotImplemented();
       });
 }
@@ -147,5 +161,18 @@ bool WindowsSystemChannel::RevealFile(const std::string& path) const {
   const std::wstring params = L"/select,\"" + wpath + L"\"";
   const HINSTANCE res = ::ShellExecuteW(
       hwnd_, L"open", L"explorer.exe", params.c_str(), nullptr, SW_SHOWNORMAL);
+  return reinterpret_cast<intptr_t>(res) > 32;
+}
+
+bool WindowsSystemChannel::OpenUrl(const std::string& url) const {
+  if (url.rfind("https://", 0) != 0 && url.rfind("http://", 0) != 0) {
+    return false;
+  }
+  const std::wstring wurl = Utf16FromUtf8Local(url);
+  if (wurl.empty()) {
+    return false;
+  }
+  const HINSTANCE res = ::ShellExecuteW(
+      hwnd_, L"open", wurl.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
   return reinterpret_cast<intptr_t>(res) > 32;
 }

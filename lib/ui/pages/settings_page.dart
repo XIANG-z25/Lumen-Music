@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/system/android_system_service.dart';
+import '../../core/system/windows_system_service.dart';
 import '../../models/music_models.dart';
 import '../../models/settings_models.dart';
 import '../../providers/auth_provider.dart';
@@ -23,9 +25,31 @@ class SettingsPage extends ConsumerStatefulWidget {
 }
 
 class _SettingsPageState extends ConsumerState<SettingsPage> {
+  static const String _githubUrl = 'https://github.com/lbh66600/Lumen-Music';
+  static const String _appVersion = 'v1.0.1';
+
   final TextEditingController _hexColorController = TextEditingController();
   ShortcutAction? _recordingAction;
   final FocusNode _recorderFocusNode = FocusNode();
+
+  Future<void> _copyGitHubUrl() async {
+    await Clipboard.setData(const ClipboardData(text: _githubUrl));
+    if (mounted) {
+      showAppToast(context, '已复制 GitHub 开源地址');
+    }
+  }
+
+  Future<void> _openGitHubUrl() async {
+    var opened = false;
+    if (Platform.isWindows) {
+      opened = await WindowsSystemService.openUrl(_githubUrl);
+    } else if (Platform.isAndroid) {
+      opened = await AndroidSystemService.openUrl(_githubUrl);
+    }
+    if (!opened) {
+      await _copyGitHubUrl();
+    }
+  }
 
   @override
   void initState() {
@@ -920,6 +944,193 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ),
         ],
       ),
+
+      const SizedBox(height: 22),
+
+      // 7. About & Open Source
+      _SettingsSection(
+        title: '关于与开源',
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 14,
+            ),
+            child: Row(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: Image.asset(
+                    'assets/images/app_icon.png',
+                    width: 40,
+                    height: 40,
+                    fit: BoxFit.cover,
+                    errorBuilder: (context, error, stackTrace) => Icon(
+                      CupertinoIcons.music_note_2,
+                      size: 32,
+                      color: p.accent,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Lumen Music $_appVersion',
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                          color: p.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '仿 Apple Music 风格的跨平台第三方音乐客户端 · MIT License',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: p.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Divider(color: p.divider, height: 1),
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 14,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'GitHub 开源仓库',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: p.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: GestureDetector(
+                        onTap: _openGitHubUrl,
+                        child: Text(
+                          _githubUrl,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: p.accent,
+                            decoration: TextDecoration.underline,
+                            decorationColor: p.accent,
+                          ),
+                        ),
+                      ),
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: _copyGitHubUrl,
+                          icon: const Icon(
+                            CupertinoIcons.doc_on_doc,
+                            size: 13,
+                          ),
+                          label: const Text('复制'),
+                          style: OutlinedButton.styleFrom(
+                            side: BorderSide(color: p.divider),
+                            foregroundColor: p.textPrimary,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            visualDensity: VisualDensity.compact,
+                            textStyle: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton.icon(
+                          onPressed: _openGitHubUrl,
+                          icon: const Icon(
+                            CupertinoIcons.arrow_up_right_square,
+                            size: 13,
+                          ),
+                          label: const Text('访问'),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: p.accent,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            visualDensity: VisualDensity.compact,
+                            textStyle: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+
+      const SizedBox(height: 22),
+
+      // 8. Disclaimer (bottom of Settings)
+      Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: p.surfaceCard,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: p.divider),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  CupertinoIcons.info_circle,
+                  size: 16,
+                  color: p.textSecondary,
+                ),
+                const SizedBox(width: 7),
+                Text(
+                  '免责声明',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: p.textPrimary,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Lumen Music 为第三方开源音乐客户端，仅用于个人技术学习、跨平台界面设计探索与音频播放架构研究，作者不懂任何编程语言，全部代码由 AI 构建。本软件不提供、不托管亦不分发任何受版权保护的音频文件，与网易云音乐官方无任何关联；所有在线曲库、歌单、歌词及云盘内容均由用户自行登录账号后从官方接口实时获取。请尊重音乐创作者及版权方权益，勿将本软件用于任何商业或侵权用途，下载及使用产生的相关风险由使用者自行承担。',
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.55,
+                color: p.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
     ];
 
     final isMobile = isMobileUi(context);
@@ -1272,7 +1483,7 @@ class _ThemeModeCard extends StatelessWidget {
       child: GestureDetector(
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
           decoration: BoxDecoration(
             color: selected ? p.accent.withValues(alpha: 0.14) : p.windowBg,
             borderRadius: BorderRadius.circular(10),
@@ -1289,13 +1500,17 @@ class _ThemeModeCard extends StatelessWidget {
                 size: 16,
                 color: selected ? p.accent : p.textSecondary,
               ),
-              const SizedBox(width: 8),
-              Text(
-                preference.label,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                  color: selected ? p.accent : p.textPrimary,
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  preference.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    color: selected ? p.accent : p.textPrimary,
+                  ),
                 ),
               ),
             ],
