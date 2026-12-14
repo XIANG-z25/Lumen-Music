@@ -64,7 +64,7 @@ class _ArtistLinksTextState extends State<ArtistLinksText> {
           spans.add(const TextSpan(text: ' / '));
         }
         final artist = widget.artists[i];
-        final canTap = artist.id > 0 && widget.onArtistTap != null;
+        final canTap = artist.hasIdentity && widget.onArtistTap != null;
         if (canTap) {
           final recognizer = TapGestureRecognizer()
             ..onTap = () => widget.onArtistTap!(artist);
@@ -86,7 +86,7 @@ class _ArtistLinksTextState extends State<ArtistLinksText> {
     final album = widget.trailingAlbum;
     if (album != null && album.name.isNotEmpty) {
       spans.add(const TextSpan(text: ' · '));
-      final canTapAlbum = album.id > 0 && widget.onAlbumTap != null;
+      final canTapAlbum = album.hasIdentity && widget.onAlbumTap != null;
       if (canTapAlbum) {
         final recognizer = TapGestureRecognizer()
           ..onTap = () => widget.onAlbumTap!(album);

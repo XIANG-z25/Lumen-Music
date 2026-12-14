@@ -11,6 +11,7 @@ import '../core/system/app_paths.dart';
 import '../core/system/windows_hotkey_service.dart';
 import '../core/system/windows_startup_service.dart';
 import '../core/system/windows_tray_service.dart';
+import '../models/music_models.dart';
 import '../models/settings_models.dart';
 import 'auth_provider.dart';
 import 'navigation_provider.dart';
@@ -19,6 +20,8 @@ import 'player_provider.dart';
 class SettingsState {
   final AppThemePreference themePreference;
   final int accentColorValue;
+  final bool aggregationMode;
+  final MusicPlatform activePlatform;
   final bool launchAtStartup;
   final bool showLyricTranslation;
   final double lyricFontScale;
@@ -37,6 +40,8 @@ class SettingsState {
   const SettingsState({
     this.themePreference = AppThemePreference.dark,
     this.accentColorValue = 0xFFFA243C,
+    this.aggregationMode = false,
+    this.activePlatform = MusicPlatform.netease,
     this.launchAtStartup = false,
     this.showLyricTranslation = true,
     this.lyricFontScale = 1.0,
@@ -61,6 +66,8 @@ class SettingsState {
   SettingsState copyWith({
     AppThemePreference? themePreference,
     int? accentColorValue,
+    bool? aggregationMode,
+    MusicPlatform? activePlatform,
     bool? launchAtStartup,
     bool? showLyricTranslation,
     double? lyricFontScale,
@@ -81,6 +88,8 @@ class SettingsState {
     return SettingsState(
       themePreference: themePreference ?? this.themePreference,
       accentColorValue: accentColorValue ?? this.accentColorValue,
+      aggregationMode: aggregationMode ?? this.aggregationMode,
+      activePlatform: activePlatform ?? this.activePlatform,
       launchAtStartup: launchAtStartup ?? this.launchAtStartup,
       showLyricTranslation: showLyricTranslation ?? this.showLyricTranslation,
       lyricFontScale: lyricFontScale ?? this.lyricFontScale,
@@ -188,6 +197,8 @@ class SettingsNotifier extends Notifier<SettingsState> {
           AppThemePreference.fromId(map['themePreference']?.toString()),
       accentColorValue:
           (map['accentColorValue'] as num?)?.toInt() ?? 0xFFFA243C,
+      aggregationMode: map['aggregationMode'] == true,
+      activePlatform: MusicPlatform.fromCode(map['activePlatform']?.toString()),
       launchAtStartup: startupEnabled,
       showLyricTranslation: map['showLyricTranslation'] != false,
       lyricFontScale: (map['lyricFontScale'] as num?)?.toDouble() ?? 1.0,
@@ -231,6 +242,8 @@ class SettingsNotifier extends Notifier<SettingsState> {
         existing.addAll({
           'themePreference': state.themePreference.id,
           'accentColorValue': state.accentColorValue,
+          'aggregationMode': state.aggregationMode,
+          'activePlatform': state.activePlatform.code,
           'showLyricTranslation': state.showLyricTranslation,
           'lyricFontScale': state.lyricFontScale,
           'enableShortcuts': state.enableShortcuts,
@@ -247,6 +260,8 @@ class SettingsNotifier extends Notifier<SettingsState> {
           jsonEncode({
             'themePreference': state.themePreference.id,
             'accentColorValue': state.accentColorValue,
+            'aggregationMode': state.aggregationMode,
+            'activePlatform': state.activePlatform.code,
             'showLyricTranslation': state.showLyricTranslation,
             'lyricFontScale': state.lyricFontScale,
             'enableShortcuts': state.enableShortcuts,
@@ -290,10 +305,20 @@ class SettingsNotifier extends Notifier<SettingsState> {
       case ShortcutAction.toggleLike:
         final song = ref.read(playerProvider).currentSong;
         final auth = ref.read(authProvider);
-        if (song != null && auth.isLoggedIn) {
-          unawaited(ref.read(authProvider.notifier).toggleLike(song.id));
+        if (song != null && auth.isPlatformLoggedIn(song.platform)) {
+          unawaited(ref.read(authProvider.notifier).toggleLikeSong(song));
         }
     }
+  }
+
+  Future<void> setAggregationMode(bool enabled) async {
+    state = state.copyWith(aggregationMode: enabled);
+    await _persist();
+  }
+
+  Future<void> setActivePlatform(MusicPlatform platform) async {
+    state = state.copyWith(activePlatform: platform);
+    await _persist();
   }
 
   Future<void> setThemePreference(AppThemePreference pref) async {

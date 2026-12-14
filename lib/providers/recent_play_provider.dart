@@ -70,7 +70,7 @@ class RecentPlayNotifier extends Notifier<List<RecentPlayEntry>> {
         final list = decoded
             .whereType<Map<String, dynamic>>()
             .map(RecentPlayEntry.fromJson)
-            .where((e) => e.song.id != 0)
+            .where((e) => e.song.hasIdentity)
             .toList();
         state = list;
       }
@@ -93,8 +93,9 @@ class RecentPlayNotifier extends Notifier<List<RecentPlayEntry>> {
   }
 
   Future<void> recordPlay(SongItem song) async {
-    if (song.id == 0) return;
-    final next = state.where((e) => e.song.id != song.id).toList();
+    if (!song.hasIdentity) return;
+    final key = song.uniqueKey;
+    final next = state.where((e) => e.song.uniqueKey != key).toList();
     next.insert(0, RecentPlayEntry(song: song, playedAt: DateTime.now()));
     if (next.length > _maxEntries) {
       next.removeRange(_maxEntries, next.length);

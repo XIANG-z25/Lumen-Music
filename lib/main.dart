@@ -37,7 +37,7 @@ Future<void> main() async {
       center: true,
       backgroundColor: AppleMusicColors.windowBg,
       titleBarStyle: TitleBarStyle.hidden,
-      title: 'Lumen Music — 第三方网易云客户端',
+      title: 'Lumen Music',
     );
     await windowManager.waitUntilReadyToShow(windowOptions, () async {
       await windowManager.show();

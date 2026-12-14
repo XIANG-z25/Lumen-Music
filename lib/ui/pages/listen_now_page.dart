@@ -8,8 +8,11 @@ import '../../providers/auth_provider.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/navigation_provider.dart';
 import '../../providers/player_provider.dart';
+import '../../providers/settings_provider.dart';
 import '../../theme/apple_music_theme.dart';
 import '../widgets/album_art.dart';
+import '../widgets/platform_account_menu.dart';
+import '../widgets/platform_badge.dart';
 import '../widgets/playlist_card.dart';
 import '../widgets/song_context_menu.dart';
 import 'login_dialog.dart';
@@ -23,6 +26,11 @@ class ListenNowPage extends ConsumerWidget {
     final p = context.palette;
     final asyncData = ref.watch(listenNowProvider);
     final auth = ref.watch(authProvider);
+    final settings = ref.watch(settingsProvider);
+    final activePlatform = ref.watch(effectivePlatformProvider);
+    final needsLogin = settings.aggregationMode
+        ? !auth.isLoggedIn
+        : !auth.isPlatformLoggedIn(activePlatform);
 
     return asyncData.when(
       loading: () => const Center(child: CupertinoActivityIndicator(radius: 14)),
@@ -81,12 +89,43 @@ class ListenNowPage extends ConsumerWidget {
                           color: p.textPrimary,
                         ),
                       ),
+                      const SizedBox(width: 10),
+                      GestureDetector(
+                        onTap: () => showPlatformAccountMenu(context),
+                        child: settings.aggregationMode
+                            ? Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: p.accentSoft,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: p.accent.withValues(alpha: 0.35),
+                                  ),
+                                ),
+                                child: Text(
+                                  '全平台聚合',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: p.accent,
+                                  ),
+                                ),
+                              )
+                            : PlatformLabelChip(
+                                platform: activePlatform,
+                                compact: isMobile,
+                              ),
+                      ),
                       const Spacer(),
-                      if (!auth.isLoggedIn && !isMobile)
+                      if (needsLogin && !isMobile)
                         OutlinedButton.icon(
                           onPressed: () => showDialog<bool>(
                             context: context,
-                            builder: (_) => const LoginDialog(),
+                            builder: (_) =>
+                                LoginDialog(initialPlatform: activePlatform),
                           ),
                           icon: Icon(
                             CupertinoIcons.person_crop_circle,
@@ -94,7 +133,9 @@ class ListenNowPage extends ConsumerWidget {
                             color: p.accent,
                           ),
                           label: Text(
-                            '登录账号同步歌单',
+                            settings.aggregationMode
+                                ? '登录账号同步歌单'
+                                : '登录${activePlatform.label}账号',
                             style: TextStyle(
                               fontSize: 13,
                               color: p.textPrimary,
@@ -111,11 +152,13 @@ class ListenNowPage extends ConsumerWidget {
                         Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            if (!auth.isLoggedIn) ...[
+                            if (needsLogin) ...[
                               TextButton(
                                 onPressed: () => showDialog<bool>(
                                   context: context,
-                                  builder: (_) => const LoginDialog(),
+                                  builder: (_) => LoginDialog(
+                                    initialPlatform: activePlatform,
+                                  ),
                                 ),
                                 child: Text(
                                   '登录',
@@ -200,7 +243,7 @@ class ListenNowPage extends ConsumerWidget {
                   width: cardWidth,
                   onTap: () => ref
                       .read(navigationProvider.notifier)
-                      .openPlaylist(pl.id, title: pl.name),
+                      .openPlaylistItem(pl),
                 );
               },
             ),
@@ -449,11 +492,25 @@ class _QuickSongCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              AlbumArt(
-                url: song.coverUrl,
-                size: width,
-                borderRadius: isCompact ? 8 : 10,
-                withShadow: true,
+              Stack(
+                children: [
+                  AlbumArt(
+                    url: song.coverUrl,
+                    size: width,
+                    borderRadius: isCompact ? 8 : 10,
+                    withShadow: true,
+                  ),
+                  if (!song.isLocal)
+                    Positioned(
+                      top: 6,
+                      right: 6,
+                      child: PlatformBadge(
+                        platform: song.platform,
+                        compact: true,
+                        solid: true,
+                      ),
+                    ),
+                ],
               ),
               SizedBox(height: isCompact ? 6 : 8),
               Text(
@@ -468,7 +525,9 @@ class _QuickSongCard extends StatelessWidget {
               ),
               const SizedBox(height: 2),
               Text(
-                song.artistNames,
+                song.album.name.isNotEmpty
+                    ? '${song.artistNames} · ${song.album.name}'
+                    : song.artistNames,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -536,19 +595,34 @@ class _CompactSongTileState extends State<_CompactSongTile> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      widget.song.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w500,
-                        color: p.textPrimary,
-                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            widget.song.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w500,
+                              color: p.textPrimary,
+                            ),
+                          ),
+                        ),
+                        if (!widget.song.isLocal) ...[
+                          const SizedBox(width: 6),
+                          PlatformBadge(
+                            platform: widget.song.platform,
+                            compact: true,
+                          ),
+                        ],
+                      ],
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      widget.song.artistNames,
+                      widget.song.album.name.isNotEmpty
+                          ? '${widget.song.artistNames} · ${widget.song.album.name}'
+                          : widget.song.artistNames,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(

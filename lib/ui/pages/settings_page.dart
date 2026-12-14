@@ -15,6 +15,7 @@ import '../../providers/player_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../theme/apple_music_theme.dart';
 import '../widgets/album_art.dart';
+import '../widgets/platform_badge.dart';
 import 'login_dialog.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
@@ -26,7 +27,7 @@ class SettingsPage extends ConsumerStatefulWidget {
 
 class _SettingsPageState extends ConsumerState<SettingsPage> {
   static const String _githubUrl = 'https://github.com/lbh66600/Lumen-Music';
-  static const String _appVersion = 'v1.0.1';
+  static const String _appVersion = 'v1.2.0';
 
   final TextEditingController _hexColorController = TextEditingController();
   ShortcutAction? _recordingAction;
@@ -305,6 +306,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
+    final aggregationMode =
+        ref.watch(settingsProvider.select((s) => s.aggregationMode));
+    final activePlatform =
+        ref.watch(settingsProvider.select((s) => s.activePlatform));
     final themePreference =
         ref.watch(settingsProvider.select((s) => s.themePreference));
     final accentColorValue =
@@ -380,117 +385,142 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       Divider(color: p.divider, height: 1),
       const SizedBox(height: 24),
 
-      // 1. Account
+      // 1. Account & Multi-Platform Mode
       _SettingsSection(
-        title: '账号与资料库',
+        title: '多平台账号与聚合模式',
         children: [
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: auth.isLoggedIn
-                ? Row(
-                    children: [
-                      CircleAvatar(
-                        radius: 24,
-                        backgroundColor: p.surfaceElevated,
-                        backgroundImage: auth.user!.avatarUrl.isNotEmpty
-                            ? NeteaseNetworkImage(auth.user!.avatarUrl)
-                            : null,
+          SwitchListTile.adaptive(
+            value: aggregationMode,
+            activeTrackColor: p.accent,
+            onChanged: (v) =>
+                ref.read(settingsProvider.notifier).setAggregationMode(v),
+            title: Text(
+              '聚合模式',
+              style: TextStyle(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w600,
+                color: p.textPrimary,
+              ),
+            ),
+            subtitle: Text(
+              aggregationMode
+                  ? '已开启：现在就听、浏览、搜索、资料库、最近播放与待播清单展示全部平台'
+                  : '已关闭（默认）：仅显示当前选定的登录平台',
+              style: TextStyle(fontSize: 12.5, color: p.textSecondary),
+            ),
+          ),
+          if (!aggregationMode)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final plat in MusicPlatform.values)
+                    ChoiceChip(
+                      label: Text('${plat.code} ${plat.label}'),
+                      selected: activePlatform == plat,
+                      selectedColor: Color(plat.colorValue),
+                      labelStyle: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: activePlatform == plat
+                            ? Colors.white
+                            : p.textPrimary,
                       ),
-                      const SizedBox(width: 14),
+                      onSelected: (_) => ref
+                          .read(settingsProvider.notifier)
+                          .setActivePlatform(plat),
+                    ),
+                ],
+              ),
+            ),
+          Divider(color: p.divider, height: 1),
+          for (final plat in MusicPlatform.values) ...[
+            Builder(
+              builder: (_) {
+                final session = auth.sessionFor(plat);
+                final loggedIn = session != null;
+                return Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  child: Row(
+                    children: [
+                      if (loggedIn && session.user.avatarUrl.isNotEmpty)
+                        CircleAvatar(
+                          radius: 19,
+                          backgroundColor: p.surfaceElevated,
+                          backgroundImage:
+                              NeteaseNetworkImage(session.user.avatarUrl),
+                        )
+                      else
+                        CircleAvatar(
+                          radius: 19,
+                          backgroundColor: p.surfaceElevated,
+                          child: PlatformBadge(platform: plat),
+                        ),
+                      const SizedBox(width: 12),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Row(
                               children: [
-                                Flexible(
-                                  child: Text(
-                                    auth.user!.nickname,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w600,
-                                      color: p.textPrimary,
-                                    ),
+                                PlatformBadge(platform: plat, compact: true),
+                                const SizedBox(width: 6),
+                                Text(
+                                  plat.label,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    color: p.textPrimary,
                                   ),
                                 ),
-                                if (auth.user!.vipType > 0) ...[
-                                  const SizedBox(width: 8),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 6,
-                                      vertical: 2,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: p.accent.withValues(alpha: 0.16),
-                                      borderRadius: BorderRadius.circular(4),
-                                    ),
-                                    child: Text(
-                                      '黑胶 VIP',
-                                      style: TextStyle(
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: p.accent,
-                                      ),
-                                    ),
-                                  ),
-                                ],
                               ],
                             ),
-                            const SizedBox(height: 3),
+                            const SizedBox(height: 2),
                             Text(
-                              '已同步 ${auth.playlists.length} 个歌单 · ${auth.likedSongIds.length} 首红心歌曲',
+                              loggedIn
+                                  ? '${session.user.nickname} · ${session.playlists.length} 个歌单 · ${session.likedSongKeys.length ~/ 2} 首喜欢'
+                                  : '未登录账号',
                               style: TextStyle(
-                                fontSize: 12.5,
+                                fontSize: 12,
                                 color: p.textSecondary,
                               ),
                             ),
                           ],
                         ),
                       ),
-                      OutlinedButton(
-                        onPressed: () =>
-                            ref.read(authProvider.notifier).logout(),
-                        style: OutlinedButton.styleFrom(
-                          side: BorderSide(color: p.divider),
-                          foregroundColor: p.accent,
-                        ),
-                        child: const Text('退出登录'),
-                      ),
-                    ],
-                  )
-                : Row(
-                    children: [
-                      Icon(
-                        CupertinoIcons.person_crop_circle,
-                        size: 36,
-                        color: p.textTertiary,
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Text(
-                          '登录网易云音乐账号以同步个人歌单、红心歌曲与黑胶无损音质',
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            color: p.textSecondary,
+                      if (loggedIn)
+                        OutlinedButton(
+                          onPressed: () =>
+                              ref.read(authProvider.notifier).logout(plat),
+                          style: OutlinedButton.styleFrom(
+                            side: BorderSide(color: p.divider),
+                            foregroundColor: p.accent,
                           ),
+                          child: const Text('退出'),
+                        )
+                      else
+                        FilledButton(
+                          onPressed: () => showDialog<bool>(
+                            context: context,
+                            builder: (_) => LoginDialog(initialPlatform: plat),
+                          ),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: Color(plat.colorValue),
+                            foregroundColor: Colors.white,
+                          ),
+                          child: const Text('登录'),
                         ),
-                      ),
-                      FilledButton(
-                        onPressed: () => showDialog<bool>(
-                          context: context,
-                          builder: (_) => const LoginDialog(),
-                        ),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: p.accent,
-                          foregroundColor: Colors.white,
-                        ),
-                        child: const Text('登录账号'),
-                      ),
                     ],
                   ),
-          ),
+                );
+              },
+            ),
+            if (plat != MusicPlatform.values.last)
+              Divider(color: p.divider, height: 1, indent: 64),
+          ],
         ],
       ),
 
@@ -1121,7 +1151,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ),
             const SizedBox(height: 8),
             Text(
-              'Lumen Music 为第三方开源音乐客户端，仅用于个人技术学习、跨平台界面设计探索与音频播放架构研究，作者不懂任何编程语言，全部代码由 AI 构建。本软件不提供、不托管亦不分发任何受版权保护的音频文件，与网易云音乐官方无任何关联；所有在线曲库、歌单、歌词及云盘内容均由用户自行登录账号后从官方接口实时获取。请尊重音乐创作者及版权方权益，勿将本软件用于任何商业或侵权用途，下载及使用产生的相关风险由使用者自行承担。',
+              'Lumen Music 为第三方开源音乐客户端，仅用于个人技术学习、跨平台界面设计探索与音频播放架构研究，作者不懂任何编程语言，全部代码由 AI 构建。本软件不提供、不托管亦不分发任何受版权保护的音频文件，与网易云音乐、QQ 音乐、酷狗音乐等各平台官方无任何关联；所有在线曲库、歌单、歌词及云盘内容均由用户自行登录账号后从官方接口实时获取。请尊重音乐创作者及版权方权益，勿将本软件用于任何商业或侵权用途，下载及使用产生的相关风险由使用者自行承担。',
               style: TextStyle(
                 fontSize: 12,
                 height: 1.55,
@@ -1388,11 +1418,12 @@ class _SettingsSection extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
-          Container(
-            decoration: BoxDecoration(
-              color: p.surfaceCard,
+          Material(
+            color: p.surfaceCard,
+            clipBehavior: Clip.antiAlias,
+            shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: p.divider),
+              side: BorderSide(color: p.divider),
             ),
             child: Column(children: children),
           ),

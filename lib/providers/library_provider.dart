@@ -1,8 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/api/music_platform_service.dart';
 import '../core/api/netease_client.dart';
 import '../models/music_models.dart';
 import 'auth_provider.dart';
+import 'settings_provider.dart';
 
 class ListenNowData {
   final List<PlaylistItem> personalizedPlaylists;
@@ -16,51 +18,140 @@ class ListenNowData {
   });
 }
 
-final listenNowProvider = FutureProvider<ListenNowData>((ref) async {
+/// Resolves which platform powers single-platform mode when `aggregationMode == false`.
+final effectivePlatformProvider = Provider<MusicPlatform>((ref) {
+  final settings = ref.watch(settingsProvider);
   final auth = ref.watch(authProvider);
-  final client = NeteaseClient.instance;
-  final playlistsFuture = client.getPersonalizedPlaylists(limit: 12);
-  final newSongsFuture = client.getPersonalizedNewSongs(limit: 12);
-  final dailyFuture = auth.isLoggedIn
-      ? client.getDailyRecommendSongs().catchError((_) => <SongItem>[])
-      : Future.value(<SongItem>[]);
+  if (auth.isPlatformLoggedIn(settings.activePlatform)) {
+    return settings.activePlatform;
+  }
+  if (auth.loggedInPlatforms.isNotEmpty) {
+    return auth.loggedInPlatforms.first;
+  }
+  return settings.activePlatform;
+});
 
-  final results = await Future.wait([
-    playlistsFuture,
-    dailyFuture,
-    newSongsFuture,
-  ]);
+List<T> _interleaveLists<T>(List<List<T>> lists) {
+  final out = <T>[];
+  var maxLen = 0;
+  for (final l in lists) {
+    if (l.length > maxLen) maxLen = l.length;
+  }
+  for (var i = 0; i < maxLen; i++) {
+    for (final l in lists) {
+      if (i < l.length) out.add(l[i]);
+    }
+  }
+  return out;
+}
+
+final listenNowProvider = FutureProvider<ListenNowData>((ref) async {
+  final settings = ref.watch(settingsProvider);
+  final auth = ref.watch(authProvider);
+  final activePlatform = ref.watch(effectivePlatformProvider);
+  final service = MusicPlatformService.instance;
+
+  if (!settings.aggregationMode) {
+    final playlistsFuture = service
+        .getRecommendPlaylists(activePlatform, limit: 12)
+        .catchError((_) => <PlaylistItem>[]);
+    final dailyFuture = auth.isPlatformLoggedIn(activePlatform)
+        ? service.getDailySongs(activePlatform).catchError((_) => <SongItem>[])
+        : Future.value(<SongItem>[]);
+    final newSongsFuture = activePlatform == MusicPlatform.netease
+        ? NeteaseClient.instance
+            .getPersonalizedNewSongs(limit: 12)
+            .catchError((_) => <SongItem>[])
+        : service.getDailySongs(activePlatform).catchError((_) => <SongItem>[]);
+
+    final results = await Future.wait([
+      playlistsFuture,
+      dailyFuture,
+      newSongsFuture,
+    ]);
+    return ListenNowData(
+      personalizedPlaylists: results[0] as List<PlaylistItem>,
+      dailySongs: results[1] as List<SongItem>,
+      newSongs: results[2] as List<SongItem>,
+    );
+  }
+
+  // Aggregation Mode: gather recommendations across all 3 platforms (and personalized daily songs for logged-in ones).
+  final recFutures = MusicPlatform.values
+      .map(
+        (p) => service
+            .getRecommendPlaylists(p, limit: 8)
+            .catchError((_) => <PlaylistItem>[]),
+      )
+      .toList();
+
+  final dailySources = auth.loggedInPlatforms.isNotEmpty
+      ? auth.loggedInPlatforms
+      : MusicPlatform.values;
+  final dailyFutures = dailySources
+      .map(
+        (p) => service
+            .getDailySongs(p)
+            .then((list) => list.take(8).toList())
+            .catchError((_) => <SongItem>[]),
+      )
+      .toList();
+
+  final allPlaylists = await Future.wait(recFutures);
+  final allDaily = await Future.wait(dailyFutures);
+  final newSongs = auth.isPlatformLoggedIn(MusicPlatform.netease) ||
+          auth.loggedInPlatforms.isEmpty
+      ? await NeteaseClient.instance
+          .getPersonalizedNewSongs(limit: 12)
+          .catchError((_) => <SongItem>[])
+      : <SongItem>[];
 
   return ListenNowData(
-    personalizedPlaylists: results[0] as List<PlaylistItem>,
-    dailySongs: results[1] as List<SongItem>,
-    newSongs: results[2] as List<SongItem>,
+    personalizedPlaylists: _interleaveLists(allPlaylists),
+    dailySongs: _interleaveLists(allDaily),
+    newSongs: newSongs,
   );
 });
 
 final topListsProvider = FutureProvider<List<PlaylistItem>>((ref) async {
-  return NeteaseClient.instance.getTopLists();
+  final settings = ref.watch(settingsProvider);
+  final activePlatform = ref.watch(effectivePlatformProvider);
+  final service = MusicPlatformService.instance;
+
+  if (!settings.aggregationMode) {
+    return service.getTopLists(activePlatform);
+  }
+
+  final perPlatform = await Future.wait(
+    MusicPlatform.values.map(
+      (p) => service.getTopLists(p).catchError((_) => <PlaylistItem>[]),
+    ),
+  );
+  return _interleaveLists(perPlatform);
 });
 
 final playlistDetailProvider =
-    FutureProvider.family<PlaylistDetailResult, int>((ref, playlistId) async {
-  ref.watch(authProvider.select((a) => a.playlistVersions[playlistId] ?? 0));
-  return NeteaseClient.instance.getPlaylistDetail(playlistId);
+    FutureProvider.family<PlaylistDetailResult, MediaTarget>(
+        (ref, target) async {
+  ref.watch(authProvider.select((a) => a.versionForTarget(target)));
+  return MusicPlatformService.instance.getPlaylistDetail(target);
 });
 
 final albumDetailProvider =
-    FutureProvider.family<AlbumDetailResult, int>((ref, albumId) async {
-  return NeteaseClient.instance.getAlbumDetail(albumId);
+    FutureProvider.family<AlbumDetailResult, MediaTarget>((ref, target) async {
+  return MusicPlatformService.instance.getAlbumDetail(target);
 });
 
 final artistDetailProvider =
-    FutureProvider.family<ArtistDetailResult, int>((ref, artistId) async {
-  return NeteaseClient.instance.getArtistDetail(artistId);
+    FutureProvider.family<ArtistDetailResult, MediaTarget>((ref, target) async {
+  return MusicPlatformService.instance.getArtistDetail(target);
 });
 
 final cloudDriveProvider = FutureProvider<CloudDriveData>((ref) async {
-  final userId = ref.watch(authProvider.select((a) => a.user?.userId));
-  if (userId == null) return const CloudDriveData();
+  final neSession = ref.watch(
+    authProvider.select((a) => a.sessionFor(MusicPlatform.netease)),
+  );
+  if (neSession == null) return const CloudDriveData();
   return NeteaseClient.instance.getCloudSongs();
 });
 
@@ -69,32 +160,66 @@ class SearchResults {
   final List<PlaylistItem> playlists;
   final List<ArtistItem> artists;
   final List<AlbumItem> albums;
+  final Map<MusicPlatform, SearchBundle> byPlatform;
 
   const SearchResults({
     this.songs = const [],
     this.playlists = const [],
     this.artists = const [],
     this.albums = const [],
+    this.byPlatform = const {},
   });
+
+  SearchResults filteredBy(MusicPlatform? platform) {
+    if (platform == null) return this;
+    if (byPlatform.isNotEmpty) {
+      final bundle = byPlatform[platform];
+      if (bundle == null) return const SearchResults();
+      return SearchResults(
+        songs: bundle.songs,
+        playlists: bundle.playlists,
+        artists: bundle.artists,
+        albums: bundle.albums,
+        byPlatform: byPlatform,
+      );
+    }
+    return SearchResults(
+      songs: songs.where((s) => s.platform == platform).toList(),
+      playlists: playlists.where((p) => p.platform == platform).toList(),
+      artists: artists.where((a) => a.platform == platform).toList(),
+      albums: albums.where((a) => a.platform == platform).toList(),
+      byPlatform: byPlatform,
+    );
+  }
 }
 
 final searchResultsProvider =
     FutureProvider.family<SearchResults, String>((ref, query) async {
   final trimmed = query.trim();
   if (trimmed.isEmpty) return const SearchResults();
-  final client = NeteaseClient.instance;
-  final results = await Future.wait([
-    client.searchSongs(trimmed, limit: 35).catchError((_) => <SongItem>[]),
-    client
-        .searchPlaylists(trimmed, limit: 12)
-        .catchError((_) => <PlaylistItem>[]),
-    client.searchArtists(trimmed, limit: 15).catchError((_) => <ArtistItem>[]),
-    client.searchAlbums(trimmed, limit: 16).catchError((_) => <AlbumItem>[]),
-  ]);
+
+  final settings = ref.watch(settingsProvider);
+  final activePlatform = ref.watch(effectivePlatformProvider);
+  final service = MusicPlatformService.instance;
+
+  final platformsToSearch = settings.aggregationMode
+      ? MusicPlatform.values
+      : <MusicPlatform>[activePlatform];
+
+  final bundles = await Future.wait(
+    platformsToSearch.map((p) => service.searchPlatform(p, trimmed)),
+  );
+
+  final byPlatform = <MusicPlatform, SearchBundle>{};
+  for (var i = 0; i < platformsToSearch.length; i++) {
+    byPlatform[platformsToSearch[i]] = bundles[i];
+  }
+
   return SearchResults(
-    songs: results[0] as List<SongItem>,
-    playlists: results[1] as List<PlaylistItem>,
-    artists: results[2] as List<ArtistItem>,
-    albums: results[3] as List<AlbumItem>,
+    songs: _interleaveLists(bundles.map((b) => b.songs).toList()),
+    playlists: _interleaveLists(bundles.map((b) => b.playlists).toList()),
+    artists: _interleaveLists(bundles.map((b) => b.artists).toList()),
+    albums: _interleaveLists(bundles.map((b) => b.albums).toList()),
+    byPlatform: byPlatform,
   );
 });

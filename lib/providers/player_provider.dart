@@ -8,7 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../core/api/netease_client.dart';
+import '../core/api/music_platform_service.dart';
 import '../core/audio/windows_mci_player.dart';
 import '../core/audio/windows_mpv_player.dart';
 import '../core/system/android_system_service.dart';
@@ -134,14 +134,14 @@ class PlayerNotifier extends Notifier<PlayerState> {
       receiveTimeout: const Duration(seconds: 90),
     ),
   );
-  final _client = NeteaseClient.instance;
+  final _platformService = MusicPlatformService.instance;
   final List<StreamSubscription<dynamic>> _subs = [];
   bool _initialized = false;
   bool _disposedForExit = false;
   int _playRequestId = 0;
   CancelToken? _activeDownloadCancel;
   DateTime _lastAndroidSync = DateTime.fromMillisecondsSinceEpoch(0);
-  int? _lastSyncedSongId;
+  String? _lastSyncedSongKey;
   bool? _lastSyncedPlaying;
 
   @override
@@ -302,13 +302,13 @@ class PlayerNotifier extends Notifier<PlayerState> {
     if (song == null) return;
     final now = DateTime.now();
     if (!force &&
-        _lastSyncedSongId == song.id &&
+        _lastSyncedSongKey == song.uniqueKey &&
         _lastSyncedPlaying == state.isPlaying &&
         now.difference(_lastAndroidSync).inSeconds < 4) {
       return;
     }
     _lastAndroidSync = now;
-    _lastSyncedSongId = song.id;
+    _lastSyncedSongKey = song.uniqueKey;
     _lastSyncedPlaying = state.isPlaying;
     unawaited(
       AndroidAudioService.instance.updateNowPlaying(
@@ -379,7 +379,8 @@ class PlayerNotifier extends Notifier<PlayerState> {
   }
 
   Future<void> playSong(SongItem song) async {
-    final existingIdx = state.queue.indexWhere((s) => s.id == song.id);
+    final existingIdx =
+        state.queue.indexWhere((s) => s.uniqueKey == song.uniqueKey);
     if (existingIdx != -1) {
       await _loadAndPlayIndex(existingIdx);
       return;
@@ -396,12 +397,13 @@ class PlayerNotifier extends Notifier<PlayerState> {
       await playQueue([song]);
       return '开始播放「${song.name}」';
     }
-    if (state.currentSong?.id == song.id) {
+    if (state.currentSong?.uniqueKey == song.uniqueKey) {
       return '当前正在播放「${song.name}」';
     }
     final nextQueue = List<SongItem>.from(state.queue);
     var curIdx = state.currentIndex;
-    final existingIdx = nextQueue.indexWhere((s) => s.id == song.id);
+    final existingIdx =
+        nextQueue.indexWhere((s) => s.uniqueKey == song.uniqueKey);
     if (existingIdx != -1) {
       nextQueue.removeAt(existingIdx);
       if (existingIdx < curIdx) {
@@ -419,7 +421,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
       await playQueue([song]);
       return '开始播放「${song.name}」';
     }
-    if (state.queue.any((s) => s.id == song.id)) {
+    if (state.queue.any((s) => s.uniqueKey == song.uniqueKey)) {
       return '「${song.name}」已在待播清单中';
     }
     final nextQueue = List<SongItem>.from(state.queue)..add(song);
@@ -502,8 +504,8 @@ class PlayerNotifier extends Notifier<PlayerState> {
       clearError: true,
     );
 
-    if (song.id > 0) {
-      unawaited(_loadLyrics(song.id));
+    if (!song.isLocal && song.hasIdentity) {
+      unawaited(_loadLyrics(song));
     }
 
     try {
@@ -523,8 +525,9 @@ class PlayerNotifier extends Notifier<PlayerState> {
       }
 
       // 2. Previously downloaded track on disk
-      final downloadedPath =
-          ref.read(localMusicProvider.notifier).getDownloadedFilePath(song.id);
+      final downloadedPath = ref
+          .read(localMusicProvider.notifier)
+          .getDownloadedFilePath(song.id, uniqueKey: song.uniqueKey);
       if (downloadedPath != null && await File(downloadedPath).exists()) {
         if (reqId != _playRequestId) return;
         state = state.copyWith(
@@ -537,16 +540,19 @@ class PlayerNotifier extends Notifier<PlayerState> {
         return;
       }
 
-      // 3. Remote NetEase stream + atomic .part cache
+      // 3. Remote stream + atomic .part cache across platforms
       state = state.copyWith(loadingStatus: '正在获取音源...');
       final requested = _winMpvPlayer != null || !Platform.isWindows
           ? state.preferredQuality
           : AudioQuality.exhigh;
-      final info = await _client.getSongUrlInfo(song.id, quality: requested);
+      final info = await _platformService.getSongUrlInfo(
+        song,
+        quality: requested,
+      );
       if (reqId != _playRequestId) return;
 
       await _log(
-        'songId=${song.id} name=${song.name} level=${info?.level} type=${info?.type} br=${info?.bitrate}',
+        'platform=${song.platform.code} key=${song.uniqueKey} name=${song.name} level=${info?.level} type=${info?.type} br=${info?.bitrate}',
       );
       if (info == null) {
         if (state.queue.length > 1 &&
@@ -566,13 +572,22 @@ class PlayerNotifier extends Notifier<PlayerState> {
       }
 
       state = state.copyWith(actualQualityLabel: info.badgeLabel);
+      final safeCacheId =
+          song.uniqueKey.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+      final streamHeaders = <String, String>{
+        'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        if (song.platform == MusicPlatform.netease)
+          'Referer': 'https://music.163.com/',
+        ...info.headers,
+      };
 
       if (Platform.isWindows) {
         final cacheDir = await _getWindowsDataDir();
         final ext = info.type.toLowerCase().contains('flac')
             ? 'flac'
             : (info.type.toLowerCase().contains('m4a') ? 'm4a' : 'mp3');
-        final localFile = File('${cacheDir.path}\\${song.id}_${info.level}.$ext');
+        final localFile = File('${cacheDir.path}\\${safeCacheId}_${info.level}.$ext');
         if (!await localFile.exists() || await localFile.length() == 0) {
           final partFile = File('${localFile.path}.part');
           if (await partFile.exists()) {
@@ -585,13 +600,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
             info.url,
             partFile.path,
             cancelToken: cancelToken,
-            options: Options(
-              headers: const {
-                'User-Agent':
-                    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                'Referer': 'https://music.163.com/',
-              },
-            ),
+            options: Options(headers: streamHeaders),
             onReceiveProgress: (received, total) {
               if (reqId != _playRequestId || total <= 0) return;
               final pct = (received * 100 / total).round().clamp(0, 100);
@@ -619,8 +628,9 @@ class PlayerNotifier extends Notifier<PlayerState> {
             ? 'flac'
             : (info.type.toLowerCase().contains('m4a') ? 'm4a' : 'mp3');
         if (cacheDir != null) {
-          final cachedFile =
-              File(AppPaths.join(cacheDir.path, '${song.id}_${info.level}.$ext'));
+          final cachedFile = File(
+            AppPaths.join(cacheDir.path, '${safeCacheId}_${info.level}.$ext'),
+          );
           if (await cachedFile.exists() && await cachedFile.length() > 0) {
             if (reqId != _playRequestId) return;
             state = state.copyWith(clearLoadingStatus: true);
@@ -634,11 +644,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
         await _mediaKitPlayer!.open(
           Media(
             info.url,
-            httpHeaders: const {
-              'User-Agent':
-                  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-              'Referer': 'https://music.163.com/',
-            },
+            httpHeaders: streamHeaders,
           ),
           play: true,
         );
@@ -650,7 +656,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
       if (CancelToken.isCancel(e) || reqId != _playRequestId) {
         return;
       }
-      await _log('playback error for songId=${song.id}: $e');
+      await _log('playback error for ${song.uniqueKey}: $e');
       state = state.copyWith(
         isBuffering: false,
         isPlaying: false,
@@ -659,7 +665,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
       );
     } catch (e) {
       if (reqId != _playRequestId) return;
-      await _log('playback error for songId=${song.id}: $e');
+      await _log('playback error for ${song.uniqueKey}: $e');
       state = state.copyWith(
         isBuffering: false,
         isPlaying: false,
@@ -669,10 +675,10 @@ class PlayerNotifier extends Notifier<PlayerState> {
     }
   }
 
-  Future<void> _loadLyrics(int songId) async {
+  Future<void> _loadLyrics(SongItem song) async {
     try {
-      final res = await _client.getLyric(songId);
-      if (state.currentSong?.id == songId) {
+      final res = await _platformService.getLyric(song);
+      if (state.currentSong?.uniqueKey == song.uniqueKey) {
         state = state.copyWith(
           lyrics: res.lines,
           isPureMusic: res.isPureMusic,

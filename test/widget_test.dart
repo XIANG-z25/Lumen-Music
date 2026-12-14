@@ -6,23 +6,33 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:lumen_music/core/api/music_platform_service.dart';
 import 'package:lumen_music/core/api/netease_client.dart';
+import 'package:lumen_music/core/api/qq_music_client.dart';
 import 'package:lumen_music/core/audio/local_tag_parser.dart';
+import 'package:lumen_music/core/crypto/kugou_crypto.dart';
+import 'package:lumen_music/core/crypto/qq_sign.dart';
 import 'package:lumen_music/models/music_models.dart';
 import 'package:lumen_music/models/settings_models.dart';
 import 'package:lumen_music/providers/auth_provider.dart';
 import 'package:lumen_music/providers/library_provider.dart';
+import 'package:lumen_music/providers/navigation_provider.dart';
 import 'package:lumen_music/providers/player_provider.dart';
 import 'package:lumen_music/theme/apple_music_theme.dart';
 import 'package:lumen_music/ui/pages/artist_detail_page.dart';
 import 'package:lumen_music/ui/pages/cloud_drive_page.dart';
+import 'package:lumen_music/ui/pages/login_dialog.dart';
 import 'package:lumen_music/ui/pages/lyrics_overlay.dart';
+import 'package:lumen_music/ui/pages/mobile_library_home_page.dart';
 import 'package:lumen_music/ui/pages/playlist_detail_page.dart';
 import 'package:lumen_music/ui/pages/settings_page.dart';
+import 'package:lumen_music/ui/shell/desktop_shell.dart';
 import 'package:lumen_music/ui/shell/mobile_shell.dart';
 import 'package:lumen_music/ui/widgets/album_art.dart';
+import 'package:lumen_music/ui/widgets/platform_badge.dart';
 import 'package:lumen_music/ui/widgets/playlist_card.dart';
 import 'package:lumen_music/ui/widgets/queue_drawer.dart';
+import 'package:lumen_music/ui/widgets/song_row.dart';
 
 class _DirectHttpOverrides extends HttpOverrides {}
 
@@ -59,18 +69,100 @@ class _StubPlayerNotifier extends PlayerNotifier {
 class _StubAuthNotifier extends AuthNotifier {
   @override
   AuthState build() => const AuthState(
-        user: UserProfile(userId: 42, nickname: 'DemoUser', avatarUrl: ''),
-        playlists: [
-          PlaylistItem(
-            id: 999,
-            name: 'Demo喜欢的音乐',
-            coverImgUrl: '',
-            creatorUserId: 42,
-            creatorName: 'DemoUser',
-            specialType: 5,
-            trackCount: 368,
+        sessions: {
+          MusicPlatform.netease: PlatformAccountSession(
+            platform: MusicPlatform.netease,
+            user: UserProfile(
+              userId: 42,
+              nickname: 'DemoUser',
+              avatarUrl: '',
+            ),
+            playlists: [
+              PlaylistItem(
+                id: 999,
+                name: 'Demo喜欢的音乐',
+                coverImgUrl: '',
+                creatorUserId: 42,
+                creatorName: 'DemoUser',
+                specialType: 5,
+                trackCount: 368,
+              ),
+            ],
           ),
-        ],
+        },
+        isLoading: false,
+      );
+}
+
+class _MultiPlatformAuthNotifier extends AuthNotifier {
+  @override
+  AuthState build() => const AuthState(
+        sessions: {
+          MusicPlatform.netease: PlatformAccountSession(
+            platform: MusicPlatform.netease,
+            user: UserProfile(
+              userId: 42,
+              nickname: 'DemoUserW',
+              avatarUrl: '',
+              platform: MusicPlatform.netease,
+            ),
+            playlists: [
+              PlaylistItem(
+                id: 999,
+                name: 'W喜欢的音乐',
+                coverImgUrl: '',
+                creatorUserId: 42,
+                creatorName: 'DemoUserW',
+                specialType: 5,
+                trackCount: 120,
+                platform: MusicPlatform.netease,
+              ),
+              PlaylistItem(
+                id: 1002,
+                name: 'W自建歌单',
+                coverImgUrl: '',
+                creatorUserId: 42,
+                creatorName: 'DemoUserW',
+                trackCount: 18,
+                platform: MusicPlatform.netease,
+              ),
+            ],
+            likedSongKeys: {'W:101'},
+          ),
+          MusicPlatform.qq: PlatformAccountSession(
+            platform: MusicPlatform.qq,
+            user: UserProfile(
+              userId: 778899,
+              nickname: 'DemoUserQ',
+              avatarUrl: '',
+              platform: MusicPlatform.qq,
+            ),
+            playlists: [
+              PlaylistItem(
+                id: 888001,
+                dirId: 201,
+                name: 'Q我喜欢',
+                coverImgUrl: '',
+                creatorUserId: 778899,
+                creatorName: 'DemoUserQ',
+                trackCount: 64,
+                isLikedPlaylist: true,
+                platform: MusicPlatform.qq,
+              ),
+              PlaylistItem(
+                id: 888002,
+                dirId: 2,
+                name: 'QQ精选歌单',
+                coverImgUrl: '',
+                creatorUserId: 778899,
+                creatorName: 'DemoUserQ',
+                trackCount: 25,
+                platform: MusicPlatform.qq,
+              ),
+            ],
+            likedSongKeys: {'Q:0039MnYb0qxYhV'},
+          ),
+        },
         isLoading: false,
       );
 }
@@ -773,13 +865,380 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('关于与开源'), findsOneWidget);
-    expect(find.text('Lumen Music v1.0.1'), findsOneWidget);
+    expect(find.text('Lumen Music v1.2.0'), findsOneWidget);
     expect(find.text('https://github.com/lbh66600/Lumen-Music'), findsOneWidget);
     expect(find.text('免责声明'), findsOneWidget);
     expect(
       tester.getTopLeft(find.text('免责声明')).dy,
       greaterThan(tester.getTopLeft(find.text('关于与开源')).dy),
     );
+    expect(tester.takeException(), isNull);
+  });
+
+  test('QQ and Kugou crypto helpers compute deterministic signatures and convert KRC', () {
+    final signA = qqZzcSign('{"comm":{"ct":24}}');
+    final signB = qqZzcSign('{"comm":{"ct":24}}');
+    expect(signA, equals(signB));
+    expect(signA, startsWith('zzc'));
+    expect(signA.length, greaterThan(16));
+
+    expect(qqHash33('abc'), greaterThan(0));
+    expect(kgCalculateMid('sample-guid'), equals(kgCalculateMid('sample-guid')));
+    expect(
+      kgSignatureWeb({'appid': 1014, 'clienttime': 12345}),
+      hasLength(32),
+    );
+    expect(
+      kgSignatureAndroid({'appid': 1005, 'userid': 0}, '{"k":"v"}'),
+      hasLength(32),
+    );
+
+    const krc = '[1500,2000]<0,500,0>光<500,500,0>影\n[12000,1000]<0,400,0>律动';
+    final lrc = kgConvertKrcToLrc(krc);
+    final parsed = LyricLine.parseLrc(lrc);
+    expect(parsed, hasLength(2));
+    expect(parsed[0].text, '光影');
+    expect(parsed[0].timestamp, const Duration(milliseconds: 1500));
+    expect(parsed[1].text, '律动');
+    expect(parsed[1].timestamp, const Duration(seconds: 12));
+  });
+
+  test('Multi-platform models isolate identities, AuthState likes and SearchResults', () {
+    const neSong = SongItem(
+      id: 101,
+      name: 'Track Same Name',
+      artists: [ArtistItem(id: 1, name: 'Singer')],
+      album: AlbumItem(id: 2, name: 'Album W', picUrl: ''),
+      duration: Duration(minutes: 3),
+      platform: MusicPlatform.netease,
+    );
+    const qqSong = SongItem(
+      id: 0,
+      sourceId: '0039MnYb0qxYhV',
+      name: 'Track Same Name',
+      artists: [
+        ArtistItem(
+          id: 0,
+          sourceId: '0025NhlN2yWrP4',
+          name: 'Singer',
+          platform: MusicPlatform.qq,
+        ),
+      ],
+      album: AlbumItem(
+        id: 0,
+        sourceId: '000MkMni19ClKG',
+        name: 'Album Q',
+        picUrl: '',
+        platform: MusicPlatform.qq,
+      ),
+      duration: Duration(minutes: 3),
+      platform: MusicPlatform.qq,
+    );
+    const kgSong = SongItem(
+      id: 0,
+      hash: 'A1B2C3D4',
+      name: 'Track Same Name',
+      artists: [ArtistItem(id: 99, name: 'Singer', platform: MusicPlatform.kugou)],
+      album: AlbumItem(id: 88, name: 'Album K', picUrl: '', platform: MusicPlatform.kugou),
+      duration: Duration(minutes: 3),
+      platform: MusicPlatform.kugou,
+    );
+
+    expect(neSong.uniqueKey, 'W:101');
+    expect(qqSong.uniqueKey, 'Q:0039MnYb0qxYhV');
+    expect(kgSong.uniqueKey, 'K:A1B2C3D4');
+    expect(
+      {neSong.uniqueKey, qqSong.uniqueKey, kgSong.uniqueKey},
+      hasLength(3),
+    );
+    expect(qqSong.hasIdentity, isTrue);
+    expect(kgSong.hasIdentity, isTrue);
+
+    const targetQ1 = MediaTarget(platform: MusicPlatform.qq, sourceId: '0039MnYb0qxYhV');
+    const targetQ2 = MediaTarget(platform: MusicPlatform.qq, sourceId: '0039MnYb0qxYhV');
+    const targetK = MediaTarget(platform: MusicPlatform.kugou, sourceId: 'A1B2C3D4');
+    expect(targetQ1, equals(targetQ2));
+    expect(targetQ1.hashCode, equals(targetQ2.hashCode));
+    expect(targetQ1, isNot(equals(targetK)));
+
+    final auth = _MultiPlatformAuthNotifier().build();
+    expect(auth.isPlatformLoggedIn(MusicPlatform.netease), isTrue);
+    expect(auth.isPlatformLoggedIn(MusicPlatform.qq), isTrue);
+    expect(auth.isPlatformLoggedIn(MusicPlatform.kugou), isFalse);
+    expect(
+      auth.loggedInPlatforms,
+      equals([MusicPlatform.netease, MusicPlatform.qq]),
+    );
+    expect(auth.isSongLiked(neSong), isTrue);
+    expect(auth.isSongLiked(qqSong), isTrue);
+    expect(auth.isSongLiked(kgSong), isFalse);
+
+    const searchResults = SearchResults(
+      songs: [neSong, qqSong, kgSong],
+      byPlatform: {
+        MusicPlatform.netease: SearchBundle(songs: [neSong]),
+        MusicPlatform.qq: SearchBundle(songs: [qqSong]),
+        MusicPlatform.kugou: SearchBundle(songs: [kgSong]),
+      },
+    );
+    expect(searchResults.filteredBy(MusicPlatform.qq).songs, equals([qqSong]));
+    expect(searchResults.filteredBy(MusicPlatform.kugou).songs, equals([kgSong]));
+  });
+
+  testWidgets('SongRow displays title, artist + album and separate W/Q/K badges',
+      (tester) async {
+    const songs = [
+      SongItem(
+        id: 1,
+        name: '晴天',
+        artists: [ArtistItem(id: 10, name: '周杰伦')],
+        album: AlbumItem(id: 20, name: '叶惠美', picUrl: ''),
+        duration: Duration(minutes: 4, seconds: 29),
+        platform: MusicPlatform.netease,
+      ),
+      SongItem(
+        id: 0,
+        sourceId: 'qq-mid-2',
+        name: '七里香',
+        artists: [ArtistItem(id: 0, sourceId: 'jay-q', name: '周杰伦', platform: MusicPlatform.qq)],
+        album: AlbumItem(id: 0, sourceId: 'alb-q', name: '七里香', picUrl: '', platform: MusicPlatform.qq),
+        duration: Duration(minutes: 4, seconds: 59),
+        platform: MusicPlatform.qq,
+      ),
+      SongItem(
+        id: 0,
+        hash: 'kg-hash-3',
+        name: '青花瓷',
+        artists: [ArtistItem(id: 30, name: '周杰伦', platform: MusicPlatform.kugou)],
+        album: AlbumItem(id: 40, name: '我很忙', picUrl: '', platform: MusicPlatform.kugou),
+        duration: Duration(minutes: 3, seconds: 59),
+        platform: MusicPlatform.kugou,
+      ),
+    ];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: AppleMusicTheme.light(),
+          home: Scaffold(
+            body: ListView(
+              children: [
+                for (var i = 0; i < songs.length; i++)
+                  SongRow(
+                    index: i,
+                    song: songs[i],
+                    isPlaying: i == 0,
+                    isLiked: false,
+                    onTap: () {},
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(PlatformBadge), findsNWidgets(3));
+    expect(find.text('W'), findsOneWidget);
+    expect(find.text('Q'), findsOneWidget);
+    expect(find.text('K'), findsOneWidget);
+    expect(find.text('晴天'), findsOneWidget);
+    expect(find.text('叶惠美'), findsOneWidget);
+    expect(find.text('我很忙'), findsOneWidget);
+    expect(
+      find.textContaining('周杰伦', findRichText: true),
+      findsNWidgets(3),
+    );
+    expect(tester.takeException(), isNull);
+
+    // Compact mobile viewport combines artist + album into subtitle cleanly.
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('周杰伦 · 叶惠美', findRichText: true),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('周杰伦 · 我很忙', findRichText: true),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'Aggregation Mode defaults OFF and avatar menu switches single-platform vs aggregated Library',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          playerProvider.overrideWith(_StubPlayerNotifier.new),
+          authProvider.overrideWith(_MultiPlatformAuthNotifier.new),
+          listenNowProvider.overrideWith(
+            (ref) async => const ListenNowData(
+              personalizedPlaylists: [
+                PlaylistItem(
+                  id: 1,
+                  name: '精选 W 歌单',
+                  coverImgUrl: '',
+                  platform: MusicPlatform.netease,
+                ),
+              ],
+              dailySongs: [],
+              newSongs: [],
+            ),
+          ),
+          cloudDriveProvider.overrideWith(
+            (ref) async => const CloudDriveData(),
+          ),
+        ],
+        child: MaterialApp(
+          theme: AppleMusicTheme.light(),
+          home: const MobileShell(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Navigate to Library: aggregation mode defaults to OFF -> shows only NetEase.
+    await tester.tap(find.text('资料库').last);
+    await tester.pumpAndSettle();
+    expect(find.text('我的云盘'), findsOneWidget);
+    expect(find.text('QQ精选歌单'), findsNothing);
+
+    // Tap Avatar to open secondary account/mode menu and enable Aggregation Mode.
+    await tester.tap(find.byType(MobileAccountAvatarButton));
+    await tester.pumpAndSettle();
+    expect(find.text('多平台账号与模式'), findsOneWidget);
+    expect(find.text('聚合模式'), findsOneWidget);
+
+    await tester.tap(find.byType(CupertinoSwitch));
+    await tester.pumpAndSettle();
+
+    // Dismiss sheet by dragging down or tapping scrim, then verify Library shows W + Q only.
+    Navigator.of(tester.element(find.text('多平台账号与模式'))).pop();
+    await tester.pumpAndSettle();
+
+    expect(find.text('网易云音乐'), findsOneWidget);
+    expect(find.text('QQ 音乐'), findsOneWidget);
+    expect(find.text('酷狗音乐'), findsNothing);
+    expect(find.text('我创建的歌单'), findsNWidgets(2));
+    expect(find.text('我收藏的歌单'), findsNWidgets(2));
+    expect(find.text('我收藏的专辑'), findsNWidgets(2));
+
+    // Open QQ Music's created playlists from categorized aggregated Library.
+    await tester.tap(find.text('我创建的歌单').last);
+    await tester.pumpAndSettle();
+    expect(find.text('QQ精选歌单'), findsOneWidget);
+
+    await tester.tap(find.text('返回'));
+    await tester.pumpAndSettle();
+
+    // Collapse QQ Music section and confirm its categories fold cleanly.
+    await tester.tap(find.text('QQ 音乐'));
+    await tester.pumpAndSettle();
+    expect(find.text('我创建的歌单'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('CollapsiblePlatformSidebarGroup collapses platforms and expands categorized playlists',
+      (tester) async {
+    final auth = _MultiPlatformAuthNotifier().build();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authProvider.overrideWith(_MultiPlatformAuthNotifier.new),
+        ],
+        child: MaterialApp(
+          theme: AppleMusicTheme.light(),
+          home: Scaffold(
+            body: SizedBox(
+              width: 240,
+              child: ListView(
+                children: [
+                  CollapsiblePlatformSidebarGroup(
+                    platform: MusicPlatform.netease,
+                    nav: const NavigationState(),
+                    auth: auth,
+                  ),
+                  CollapsiblePlatformSidebarGroup(
+                    platform: MusicPlatform.qq,
+                    nav: const NavigationState(),
+                    auth: auth,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('网易云音乐'), findsOneWidget);
+    expect(find.text('QQ 音乐'), findsOneWidget);
+    expect(find.text('我创建的歌单'), findsNWidgets(2));
+    expect(find.text('我收藏的歌单'), findsNWidgets(2));
+    expect(find.text('我收藏的专辑'), findsNWidgets(2));
+    expect(find.text('我的云盘'), findsOneWidget);
+    expect(find.text('QQ精选歌单'), findsNothing);
+
+    // Expand QQ's inline created playlists sub-list.
+    await tester.tap(find.byTooltip('展开/收起QQ音乐自建歌单'));
+    await tester.pumpAndSettle();
+    expect(find.text('QQ精选歌单'), findsOneWidget);
+
+    // Collapse QQ Music group completely.
+    await tester.tap(find.text('QQ 音乐'));
+    await tester.pumpAndSettle();
+    expect(find.text('QQ精选歌单'), findsNothing);
+    expect(find.text('我创建的歌单'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('QQMusicClient.mergeSetCookies preserves p_skey when empty/expired deletion cookies follow', () {
+    final cookies = <String, String>{};
+    QQMusicClient.mergeSetCookies(cookies, [
+      'p_skey=REAL_PSKEY_TOKEN; PATH=/; DOMAIN=graph.qq.com; Secure;',
+      'p_skey=; EXPIRES=Thu, 01 Jan 1970 00:00:01 GMT; PATH=/; DOMAIN=.qq.com;',
+      'uin=o0123456; PATH=/; DOMAIN=.qq.com;',
+      'pt4_token=TOKEN4; Max-Age=86400; Path=/;',
+      'pt4_token=DEAD; Max-Age=0; Path=/;',
+    ]);
+
+    expect(cookies['p_skey'], 'REAL_PSKEY_TOKEN');
+    expect(cookies['uin'], 'o0123456');
+    expect(cookies['pt4_token'], 'TOKEN4');
+  });
+
+  testWidgets('LoginDialog for QQ Music renders crisp segmented QQ/WeChat switch',
+      (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authProvider.overrideWith(_StubAuthNotifier.new),
+        ],
+        child: MaterialApp(
+          theme: AppleMusicTheme.light(),
+          home: const Scaffold(
+            body: LoginDialog(initialPlatform: MusicPlatform.qq),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.text('登录QQ 音乐账号'), findsOneWidget);
+    expect(find.text('手机 QQ 扫码'), findsOneWidget);
+    expect(find.text('微信扫码'), findsOneWidget);
+    expect(find.byType(ChoiceChip), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

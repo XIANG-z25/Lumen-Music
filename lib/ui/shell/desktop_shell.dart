@@ -11,6 +11,7 @@ import '../../core/system/windows_tray_service.dart';
 import '../../models/music_models.dart';
 import '../../models/settings_models.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/library_provider.dart';
 import '../../providers/navigation_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/settings_provider.dart';
@@ -29,6 +30,8 @@ import '../pages/search_page.dart';
 import '../pages/settings_page.dart';
 import '../pages/subscribed_collections_page.dart';
 import '../widgets/album_art.dart';
+import '../widgets/platform_account_menu.dart';
+import '../widgets/platform_badge.dart';
 import '../widgets/queue_drawer.dart';
 import '../widgets/smooth_page_switcher.dart';
 
@@ -83,7 +86,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
     final player = ref.read(playerProvider);
     final song = player.currentSong;
     final tooltip = song == null
-        ? 'Lumen Music — 网易云客户端'
+        ? 'Lumen Music'
         : '${song.name} - ${song.artistNames}';
 
     await WindowsTrayService.instance.updateState(
@@ -288,6 +291,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
   Widget _buildSidebar(BuildContext context, NavigationState nav) {
     final p = context.palette;
     final auth = ref.watch(authProvider);
+    final settings = ref.watch(settingsProvider);
+    final activePlatform = ref.watch(effectivePlatformProvider);
+    final displayProfile = settings.aggregationMode
+        ? (auth.profileFor(activePlatform) ?? auth.user)
+        : auth.profileFor(activePlatform);
 
     return RepaintBoundary(
       child: Container(
@@ -403,83 +411,127 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                   ),
                   const SizedBox(height: 16),
                   const _SidebarGroupTitle('资料库'),
-                  _SidebarNavItem(
-                    icon: CupertinoIcons.heart_fill,
-                    label: '我喜欢的音乐',
-                    selected: nav.section == AppSection.favorites ||
-                        (nav.section == AppSection.playlist &&
-                            nav.selectedPlaylistId == auth.favoritePlaylist?.id &&
-                            auth.favoritePlaylist != null),
-                    onTap: () {
-                      final fav = auth.favoritePlaylist;
-                      if (fav != null) {
-                        ref
+                  if (!settings.aggregationMode) ...[
+                    _SidebarNavItem(
+                      icon: CupertinoIcons.heart_fill,
+                      label: '我喜欢的音乐',
+                      selected: nav.section == AppSection.favorites ||
+                          (nav.section == AppSection.playlist &&
+                              nav.selectedPlaylistTarget ==
+                                  auth
+                                      .favoritePlaylistFor(activePlatform)
+                                      ?.toTarget() &&
+                              auth.favoritePlaylistFor(activePlatform) != null),
+                      onTap: () {
+                        final fav = auth.favoritePlaylistFor(activePlatform);
+                        if (fav != null) {
+                          ref
+                              .read(navigationProvider.notifier)
+                              .openPlaylistItem(fav);
+                        } else {
+                          showDialog<bool>(
+                            context: context,
+                            builder: (_) =>
+                                LoginDialog(initialPlatform: activePlatform),
+                          );
+                        }
+                      },
+                    ),
+                    _SidebarNavItem(
+                      icon: CupertinoIcons.music_albums_fill,
+                      label: '我创建的歌单',
+                      selected: nav.section == AppSection.createdPlaylists,
+                      onTap: () => ref
+                          .read(navigationProvider.notifier)
+                          .goToSection(AppSection.createdPlaylists),
+                    ),
+                    _SidebarNavItem(
+                      icon: CupertinoIcons.music_note_list,
+                      label: '我收藏的歌单',
+                      selected: nav.section == AppSection.subscribedPlaylists,
+                      onTap: () => ref
+                          .read(navigationProvider.notifier)
+                          .goToSection(AppSection.subscribedPlaylists),
+                    ),
+                    _SidebarNavItem(
+                      icon: Icons.album_rounded,
+                      label: '我收藏的专辑',
+                      selected: nav.section == AppSection.subscribedAlbums,
+                      onTap: () => ref
+                          .read(navigationProvider.notifier)
+                          .goToSection(AppSection.subscribedAlbums),
+                    ),
+                    _SidebarNavItem(
+                      icon: CupertinoIcons.clock_fill,
+                      label: '最近播放',
+                      selected: nav.section == AppSection.recentPlayed,
+                      onTap: () => ref
+                          .read(navigationProvider.notifier)
+                          .goToSection(AppSection.recentPlayed),
+                    ),
+                    _SidebarNavItem(
+                      icon: CupertinoIcons.folder_fill,
+                      label: '本地音乐',
+                      selected: nav.section == AppSection.localMusic,
+                      onTap: () => ref
+                          .read(navigationProvider.notifier)
+                          .goToSection(AppSection.localMusic),
+                    ),
+                    if (activePlatform == MusicPlatform.netease)
+                      _SidebarNavItem(
+                        icon: CupertinoIcons.cloud_fill,
+                        label: '我的云盘',
+                        selected: nav.section == AppSection.cloudDrive,
+                        onTap: () => ref
                             .read(navigationProvider.notifier)
-                            .openPlaylist(fav.id, title: fav.name);
-                      } else {
-                        showDialog<bool>(
-                          context: context,
-                          builder: (_) => const LoginDialog(),
-                        );
-                      }
-                    },
-                  ),
-                  _SidebarNavItem(
-                    icon: CupertinoIcons.music_albums_fill,
-                    label: '我创建的歌单',
-                    selected: nav.section == AppSection.createdPlaylists,
-                    onTap: () => ref
-                        .read(navigationProvider.notifier)
-                        .goToSection(AppSection.createdPlaylists),
-                  ),
-                  _SidebarNavItem(
-                    icon: CupertinoIcons.music_note_list,
-                    label: '我收藏的歌单',
-                    selected: nav.section == AppSection.subscribedPlaylists,
-                    onTap: () => ref
-                        .read(navigationProvider.notifier)
-                        .goToSection(AppSection.subscribedPlaylists),
-                  ),
-                  _SidebarNavItem(
-                    icon: Icons.album_rounded,
-                    label: '我收藏的专辑',
-                    selected: nav.section == AppSection.subscribedAlbums,
-                    onTap: () => ref
-                        .read(navigationProvider.notifier)
-                        .goToSection(AppSection.subscribedAlbums),
-                  ),
-                  _SidebarNavItem(
-                    icon: CupertinoIcons.clock_fill,
-                    label: '最近播放',
-                    selected: nav.section == AppSection.recentPlayed,
-                    onTap: () => ref
-                        .read(navigationProvider.notifier)
-                        .goToSection(AppSection.recentPlayed),
-                  ),
-                  _SidebarNavItem(
-                    icon: CupertinoIcons.folder_fill,
-                    label: '本地音乐',
-                    selected: nav.section == AppSection.localMusic,
-                    onTap: () => ref
-                        .read(navigationProvider.notifier)
-                        .goToSection(AppSection.localMusic),
-                  ),
-                  _SidebarNavItem(
-                    icon: CupertinoIcons.cloud_fill,
-                    label: '我的云盘',
-                    selected: nav.section == AppSection.cloudDrive,
-                    onTap: () => ref
-                        .read(navigationProvider.notifier)
-                        .goToSection(AppSection.cloudDrive),
-                  ),
+                            .goToSection(AppSection.cloudDrive),
+                      ),
+                  ] else ...[
+                    _SidebarNavItem(
+                      icon: CupertinoIcons.clock_fill,
+                      label: '最近播放（全部）',
+                      selected: nav.section == AppSection.recentPlayed,
+                      onTap: () => ref
+                          .read(navigationProvider.notifier)
+                          .goToSection(AppSection.recentPlayed),
+                    ),
+                    _SidebarNavItem(
+                      icon: CupertinoIcons.folder_fill,
+                      label: '本地音乐',
+                      selected: nav.section == AppSection.localMusic,
+                      onTap: () => ref
+                          .read(navigationProvider.notifier)
+                          .goToSection(AppSection.localMusic),
+                    ),
+                    if (auth.loggedInPlatforms.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+                        child: Text(
+                          '请点击左下角头像登录任意音乐平台账号',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: p.textTertiary,
+                          ),
+                        ),
+                      )
+                    else
+                      for (final plat in auth.loggedInPlatforms) ...[
+                        const SizedBox(height: 10),
+                        CollapsiblePlatformSidebarGroup(
+                          platform: plat,
+                          nav: nav,
+                          auth: auth,
+                        ),
+                      ],
+                  ],
                 ],
               ),
             ),
-            // Account footer (clicking avatar/profile opens Personalized Settings)
+            // Account footer: clicking avatar opens platform/mode menu
             Divider(color: p.divider, height: 1),
             Padding(
               padding: const EdgeInsets.all(10),
-              child: auth.isLoggedIn
+              child: displayProfile != null
                   ? Row(
                       children: [
                         Expanded(
@@ -490,23 +542,19 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                             onExit: (_) =>
                                 setState(() => _avatarHovered = false),
                             child: Tooltip(
-                              message: '点击头像打开个性化设置',
+                              message: '点击头像切换平台、开启聚合模式或登录账号',
                               child: GestureDetector(
                                 behavior: HitTestBehavior.opaque,
-                                onTap: () => ref
-                                    .read(navigationProvider.notifier)
-                                    .openSettings(),
+                                onTap: () => showPlatformAccountMenu(context),
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 6,
                                     vertical: 5,
                                   ),
                                   decoration: BoxDecoration(
-                                    color: nav.section == AppSection.settings
-                                        ? p.surfaceElevated
-                                        : (_avatarHovered
-                                            ? p.hoverBg
-                                            : Colors.transparent),
+                                    color: _avatarHovered
+                                        ? p.hoverBg
+                                        : Colors.transparent,
                                     borderRadius: BorderRadius.circular(8),
                                   ),
                                   child: Row(
@@ -515,9 +563,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                                         radius: 16,
                                         backgroundColor: p.surfaceElevated,
                                         backgroundImage:
-                                            auth.user!.avatarUrl.isNotEmpty
+                                            displayProfile.avatarUrl.isNotEmpty
                                                 ? NeteaseNetworkImage(
-                                                    auth.user!.avatarUrl,
+                                                    displayProfile.avatarUrl,
                                                   )
                                                 : null,
                                       ),
@@ -528,7 +576,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                                               CrossAxisAlignment.start,
                                           children: [
                                             Text(
-                                              auth.user!.nickname,
+                                              displayProfile.nickname,
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
                                               style: TextStyle(
@@ -538,9 +586,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                                               ),
                                             ),
                                             Text(
-                                              auth.user!.vipType > 0
-                                                  ? '黑胶 VIP · 设置'
-                                                  : '网易云用户 · 设置',
+                                              settings.aggregationMode
+                                                  ? '聚合模式 (${auth.loggedInPlatforms.map((e) => e.code).join('/')})'
+                                                  : '${activePlatform.shortLabel} · ${displayProfile.vipType > 0 ? 'VIP' : '点击切换'}',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
                                               style: TextStyle(
                                                 fontSize: 11,
                                                 color: p.textSecondary,
@@ -550,12 +600,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                                         ),
                                       ),
                                       Icon(
-                                        CupertinoIcons.gear,
-                                        size: 14,
-                                        color:
-                                            nav.section == AppSection.settings
-                                                ? p.accent
-                                                : p.textTertiary,
+                                        CupertinoIcons.chevron_up_chevron_down,
+                                        size: 13,
+                                        color: p.textTertiary,
                                       ),
                                     ],
                                   ),
@@ -566,14 +613,17 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                         ),
                         const SizedBox(width: 2),
                         IconButton(
-                          tooltip: '退出登录',
+                          tooltip: '个性化设置',
                           visualDensity: VisualDensity.compact,
-                          onPressed: () =>
-                              ref.read(authProvider.notifier).logout(),
+                          onPressed: () => ref
+                              .read(navigationProvider.notifier)
+                              .openSettings(),
                           icon: Icon(
-                            CupertinoIcons.square_arrow_right,
+                            CupertinoIcons.gear,
                             size: 16,
-                            color: p.textSecondary,
+                            color: nav.section == AppSection.settings
+                                ? p.accent
+                                : p.textSecondary,
                           ),
                         ),
                       ],
@@ -583,23 +633,15 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                         MouseRegion(
                           cursor: SystemMouseCursors.click,
                           child: Tooltip(
-                            message: '个性化设置',
+                            message: '切换平台 / 聚合模式 / 设置',
                             child: GestureDetector(
-                              onTap: () => ref
-                                  .read(navigationProvider.notifier)
-                                  .openSettings(),
+                              onTap: () => showPlatformAccountMenu(context),
                               child: CircleAvatar(
                                 radius: 17,
-                                backgroundColor:
-                                    nav.section == AppSection.settings
-                                        ? p.accent.withValues(alpha: 0.2)
-                                        : p.surfaceElevated,
-                                child: Icon(
-                                  CupertinoIcons.gear_alt_fill,
-                                  size: 17,
-                                  color: nav.section == AppSection.settings
-                                      ? p.accent
-                                      : p.textSecondary,
+                                backgroundColor: p.surfaceElevated,
+                                child: PlatformBadge(
+                                  platform: activePlatform,
+                                  compact: true,
                                 ),
                               ),
                             ),
@@ -610,14 +652,18 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                           child: FilledButton.icon(
                             onPressed: () => showDialog<bool>(
                               context: context,
-                              builder: (_) => const LoginDialog(),
+                              builder: (_) => LoginDialog(
+                                initialPlatform: activePlatform,
+                              ),
                             ),
                             icon: const Icon(
                               CupertinoIcons.person_crop_circle,
                               size: 16,
                             ),
-                            label: const Text('登录账号',
-                                style: TextStyle(fontSize: 13)),
+                            label: Text(
+                              '登录${activePlatform.shortLabel}',
+                              style: const TextStyle(fontSize: 12.5),
+                            ),
                             style: FilledButton.styleFrom(
                               backgroundColor: p.accent,
                               foregroundColor: Colors.white,
@@ -651,14 +697,15 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
       AppSection.localMusic => const LocalMusicPage(),
       AppSection.cloudDrive => const CloudDrivePage(),
       AppSection.settings => const SettingsPage(),
-      AppSection.favorites || AppSection.playlist => nav.selectedPlaylistId != null
-          ? PlaylistDetailPage(playlistId: nav.selectedPlaylistId!)
+      AppSection.favorites || AppSection.playlist =>
+        nav.selectedPlaylistTarget != null
+            ? PlaylistDetailPage(target: nav.selectedPlaylistTarget!)
+            : const ListenNowPage(),
+      AppSection.album => nav.selectedAlbumTarget != null
+          ? AlbumDetailPage(target: nav.selectedAlbumTarget!)
           : const ListenNowPage(),
-      AppSection.album => nav.selectedAlbumId != null
-          ? AlbumDetailPage(albumId: nav.selectedAlbumId!)
-          : const ListenNowPage(),
-      AppSection.artist => nav.selectedArtistId != null
-          ? ArtistDetailPage(artistId: nav.selectedArtistId!)
+      AppSection.artist => nav.selectedArtistTarget != null
+          ? ArtistDetailPage(target: nav.selectedArtistTarget!)
           : const ListenNowPage(),
     };
   }
@@ -1207,17 +1254,240 @@ class _SidebarGroupTitle extends StatelessWidget {
   }
 }
 
+class CollapsiblePlatformSidebarGroup extends ConsumerStatefulWidget {
+  final MusicPlatform platform;
+  final NavigationState nav;
+  final AuthState auth;
+
+  const CollapsiblePlatformSidebarGroup({
+    super.key,
+    required this.platform,
+    required this.nav,
+    required this.auth,
+  });
+
+  @override
+  ConsumerState<CollapsiblePlatformSidebarGroup> createState() =>
+      _CollapsiblePlatformSidebarGroupState();
+}
+
+class _CollapsiblePlatformSidebarGroupState
+    extends ConsumerState<CollapsiblePlatformSidebarGroup> {
+  bool _expanded = true;
+  bool _headerHovered = false;
+  bool _createdInlineExpanded = false;
+  bool _subscribedInlineExpanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final plat = widget.platform;
+    final nav = widget.nav;
+    final auth = widget.auth;
+
+    final fav = auth.favoritePlaylistFor(plat);
+    final createdAll = auth.createdPlaylistsFor(plat);
+    final createdNonFav = createdAll
+        .where((item) => item.id != fav?.id)
+        .toList();
+    final subscribedAll = auth.subscribedPlaylistsFor(plat);
+    final albumsAll = auth.subscribedAlbumsFor(plat);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _headerHovered = true),
+          onExit: (_) => setState(() => _headerHovered = false),
+          child: GestureDetector(
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: Container(
+              height: 30,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              decoration: BoxDecoration(
+                color: _headerHovered ? p.hoverBg : Colors.transparent,
+                borderRadius: BorderRadius.circular(7),
+              ),
+              child: Row(
+                children: [
+                  PlatformBadge(platform: plat, compact: true),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      plat.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: p.textSecondary,
+                      ),
+                    ),
+                  ),
+                  AnimatedRotation(
+                    turns: _expanded ? 0.25 : 0.0,
+                    duration: const Duration(milliseconds: 180),
+                    child: Icon(
+                      CupertinoIcons.chevron_right,
+                      size: 12,
+                      color: p.textTertiary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: !_expanded
+              ? const SizedBox.shrink()
+              : Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (fav != null)
+                        _SidebarNavItem(
+                          icon: CupertinoIcons.heart_fill,
+                          label: '我喜欢的音乐',
+                          trailingCount:
+                              fav.trackCount > 0 ? '${fav.trackCount}' : null,
+                          selected: nav.section == AppSection.playlist &&
+                              nav.selectedPlaylistTarget == fav.toTarget(),
+                          onTap: () => ref
+                              .read(navigationProvider.notifier)
+                              .openPlaylistItem(fav),
+                        ),
+                      _SidebarNavItem(
+                        icon: CupertinoIcons.music_albums_fill,
+                        label: '我创建的歌单',
+                        trailingCount: '${createdAll.length}',
+                        subExpanded: createdNonFav.isNotEmpty
+                            ? _createdInlineExpanded
+                            : null,
+                        onToggleSubExpand: createdNonFav.isNotEmpty
+                            ? () => setState(
+                                  () => _createdInlineExpanded =
+                                      !_createdInlineExpanded,
+                                )
+                            : null,
+                        expandTooltip: '展开/收起${plat.shortLabel}自建歌单',
+                        selected: nav.section == AppSection.createdPlaylists &&
+                            nav.sectionPlatform == plat,
+                        onTap: () => ref
+                            .read(navigationProvider.notifier)
+                            .goToSection(
+                              AppSection.createdPlaylists,
+                              platform: plat,
+                            ),
+                      ),
+                      if (_createdInlineExpanded && createdNonFav.isNotEmpty)
+                        for (final pl in createdNonFav)
+                          _SidebarNavItem(
+                            icon: CupertinoIcons.music_note,
+                            label: pl.name,
+                            leftIndent: 16,
+                            selected: nav.section == AppSection.playlist &&
+                                nav.selectedPlaylistTarget == pl.toTarget(),
+                            onTap: () => ref
+                                .read(navigationProvider.notifier)
+                                .openPlaylistItem(pl),
+                          ),
+                      _SidebarNavItem(
+                        icon: CupertinoIcons.music_note_list,
+                        label: '我收藏的歌单',
+                        trailingCount: '${subscribedAll.length}',
+                        subExpanded: subscribedAll.isNotEmpty
+                            ? _subscribedInlineExpanded
+                            : null,
+                        onToggleSubExpand: subscribedAll.isNotEmpty
+                            ? () => setState(
+                                  () => _subscribedInlineExpanded =
+                                      !_subscribedInlineExpanded,
+                                )
+                            : null,
+                        expandTooltip: '展开/收起${plat.shortLabel}收藏歌单',
+                        selected:
+                            nav.section == AppSection.subscribedPlaylists &&
+                                nav.sectionPlatform == plat,
+                        onTap: () => ref
+                            .read(navigationProvider.notifier)
+                            .goToSection(
+                              AppSection.subscribedPlaylists,
+                              platform: plat,
+                            ),
+                      ),
+                      if (_subscribedInlineExpanded && subscribedAll.isNotEmpty)
+                        for (final pl in subscribedAll)
+                          _SidebarNavItem(
+                            icon: CupertinoIcons.music_note,
+                            label: pl.name,
+                            leftIndent: 16,
+                            selected: nav.section == AppSection.playlist &&
+                                nav.selectedPlaylistTarget == pl.toTarget(),
+                            onTap: () => ref
+                                .read(navigationProvider.notifier)
+                                .openPlaylistItem(pl),
+                          ),
+                      _SidebarNavItem(
+                        icon: Icons.album_rounded,
+                        label: '我收藏的专辑',
+                        trailingCount: '${albumsAll.length}',
+                        selected: nav.section == AppSection.subscribedAlbums &&
+                            nav.sectionPlatform == plat,
+                        onTap: () => ref
+                            .read(navigationProvider.notifier)
+                            .goToSection(
+                              AppSection.subscribedAlbums,
+                              platform: plat,
+                            ),
+                      ),
+                      if (plat == MusicPlatform.netease)
+                        _SidebarNavItem(
+                          icon: CupertinoIcons.cloud_fill,
+                          label: '我的云盘',
+                          selected: nav.section == AppSection.cloudDrive,
+                          onTap: () => ref
+                              .read(navigationProvider.notifier)
+                              .goToSection(
+                                AppSection.cloudDrive,
+                                platform: plat,
+                              ),
+                        ),
+                    ],
+                  ),
+                ),
+        ),
+      ],
+    );
+  }
+}
+
 class _SidebarNavItem extends StatefulWidget {
   final IconData icon;
   final String label;
   final bool selected;
   final VoidCallback onTap;
+  final String? trailingCount;
+  final bool? subExpanded;
+  final VoidCallback? onToggleSubExpand;
+  final String? expandTooltip;
+  final double leftIndent;
 
   const _SidebarNavItem({
     required this.icon,
     required this.label,
     required this.selected,
     required this.onTap,
+    this.trailingCount,
+    this.subExpanded,
+    this.onToggleSubExpand,
+    this.expandTooltip,
+    this.leftIndent = 0,
   });
 
   @override
@@ -1239,7 +1509,12 @@ class _SidebarNavItemState extends State<_SidebarNavItem> {
         child: Container(
           height: 34,
           margin: const EdgeInsets.symmetric(vertical: 1),
-          padding: const EdgeInsets.symmetric(horizontal: 10),
+          padding: EdgeInsets.fromLTRB(
+            10 + widget.leftIndent,
+            0,
+            6,
+            0,
+          ),
           decoration: BoxDecoration(
             color: widget.selected
                 ? p.surfaceElevated
@@ -1250,7 +1525,7 @@ class _SidebarNavItemState extends State<_SidebarNavItem> {
             children: [
               Icon(
                 widget.icon,
-                size: 16,
+                size: widget.leftIndent > 0 ? 14 : 16,
                 color: widget.selected ? p.accent : p.textSecondary,
               ),
               const SizedBox(width: 10),
@@ -1260,13 +1535,48 @@ class _SidebarNavItemState extends State<_SidebarNavItem> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 13.5,
+                    fontSize: widget.leftIndent > 0 ? 12.5 : 13.5,
                     fontWeight:
                         widget.selected ? FontWeight.w600 : FontWeight.w400,
                     color: widget.selected ? p.textPrimary : p.textSecondary,
                   ),
                 ),
               ),
+              if (widget.trailingCount != null)
+                Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: Text(
+                    widget.trailingCount!,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: p.textTertiary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              if (widget.onToggleSubExpand != null)
+                Tooltip(
+                  message: widget.expandTooltip ?? '展开/收起',
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: widget.onToggleSubExpand,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 6,
+                      ),
+                      child: AnimatedRotation(
+                        turns: (widget.subExpanded ?? false) ? 0.25 : 0.0,
+                        duration: const Duration(milliseconds: 160),
+                        child: Icon(
+                          CupertinoIcons.chevron_right,
+                          size: 11,
+                          color: p.textTertiary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
         ),

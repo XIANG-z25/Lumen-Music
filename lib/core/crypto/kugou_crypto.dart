@@ -1,0 +1,150 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:encrypt/encrypt.dart' as enc;
+import 'package:pointycastle/export.dart' as pc;
+
+const int kgAppId = 1005;
+const int kgClientVer = 20489;
+const int kgSrcAppId = 2919;
+
+const String _kgWebSalt = 'NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt';
+const String _kgAndroidSalt = 'OIlwieks28dk2k092lksi2UIkp';
+const String _kgUrlKeySalt = '57ae12eb6890223e355ccfcb74edf70d';
+
+const String _kgPublicRsaPem = '''-----BEGIN PUBLIC KEY-----
+MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDIAG7QOELSYoIJvTFJhMpe1s/gbjDJX51HBNnEl5HXqTW6lQ7LC8jr9fWZTwusknp+sVGzwd40MwP6U5yDE27M/X1+UR4tvOGOqp94TJtQ1EPnWGWXngpeIW5GxoQGao1rmYWAu6oi1z9XkChrsUdC6DJE5E221wf/4WLFxwAtRQIDAQAB
+-----END PUBLIC KEY-----''';
+
+String kgMd5Hex(String input) =>
+    md5.convert(utf8.encode(input)).toString().toLowerCase();
+
+String kgCalculateMid(String guid) {
+  final digest = kgMd5Hex(guid);
+  return BigInt.parse(digest, radix: 16).toString();
+}
+
+String kgSignatureWeb(Map<String, dynamic> params, [String data = '']) {
+  final items =
+      params.entries.map((e) => '${e.key}=${e.value}').toList()..sort();
+  return kgMd5Hex('$_kgWebSalt${items.join()}$data$_kgWebSalt');
+}
+
+String kgSignatureAndroid(Map<String, dynamic> params, [String data = '']) {
+  final keys = params.keys.toList()..sort();
+  final sb = StringBuffer();
+  for (final k in keys) {
+    final v = params[k];
+    final vs = (v is Map || v is List) ? jsonEncode(v) : v.toString();
+    sb.write('$k=$vs');
+  }
+  return kgMd5Hex('$_kgAndroidSalt${sb.toString()}$data$_kgAndroidSalt');
+}
+
+String kgSignatureRegister(Map<String, dynamic> params) {
+  final values = params.values.map((v) => v.toString()).toList()..sort();
+  return kgMd5Hex('1014${values.join()}1014');
+}
+
+String kgSignUrlKey(String hash, String mid, int userid, [int appid = kgAppId]) =>
+    kgMd5Hex('$hash$_kgUrlKeySalt$appid$mid$userid');
+
+String kgSignParamsKey(
+  String data, {
+  int appid = kgAppId,
+  int clientver = kgClientVer,
+}) =>
+    kgMd5Hex('$appid$_kgAndroidSalt$clientver$data');
+
+pc.RSAPublicKey _kgPublicKey() =>
+    enc.RSAKeyParser().parse(_kgPublicRsaPem) as pc.RSAPublicKey;
+
+String kgRsaPkcs1Hex(String plain) {
+  final key = _kgPublicKey();
+  final engine = pc.PKCS1Encoding(pc.RSAEngine())
+    ..init(true, pc.PublicKeyParameter<pc.RSAPublicKey>(key));
+  final out = engine.process(Uint8List.fromList(utf8.encode(plain)));
+  return out.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+}
+
+Uint8List _pkcs7Pad(Uint8List data, int blockSize) {
+  final pad = blockSize - (data.length % blockSize);
+  final out = Uint8List(data.length + pad);
+  out.setAll(0, data);
+  for (var i = data.length; i < out.length; i++) {
+    out[i] = pad;
+  }
+  return out;
+}
+
+Uint8List _pkcs7Unpad(Uint8List data) {
+  if (data.isEmpty) return data;
+  final pad = data.last;
+  if (pad < 1 || pad > 16 || pad > data.length) return data;
+  return data.sublist(0, data.length - pad);
+}
+
+Uint8List kgAesCbcEncrypt(Uint8List plain, Uint8List key, Uint8List iv) {
+  final cipher = pc.CBCBlockCipher(pc.AESEngine())
+    ..init(true, pc.ParametersWithIV(pc.KeyParameter(key), iv));
+  final padded = _pkcs7Pad(plain, 16);
+  final out = Uint8List(padded.length);
+  for (var offset = 0; offset < padded.length; offset += 16) {
+    cipher.processBlock(padded, offset, out, offset);
+  }
+  return out;
+}
+
+Uint8List kgAesCbcDecrypt(Uint8List encrypted, Uint8List key, Uint8List iv) {
+  final cipher = pc.CBCBlockCipher(pc.AESEngine())
+    ..init(false, pc.ParametersWithIV(pc.KeyParameter(key), iv));
+  final out = Uint8List(encrypted.length);
+  for (var offset = 0; offset < encrypted.length; offset += 16) {
+    cipher.processBlock(encrypted, offset, out, offset);
+  }
+  return _pkcs7Unpad(out);
+}
+
+/// Decodes Kugou base64-encoded `.krc` (XOR + zlib) into raw KRC text.
+String kgDecodeKrc(String b64Content) {
+  if (b64Content.trim().isEmpty) return '';
+  final raw = base64Decode(b64Content.trim());
+  if (raw.length <= 4) return '';
+  const enKey = [
+    64, 71, 97, 119, 94, 50, 116, 71,
+    81, 54, 49, 45, 206, 210, 110, 105,
+  ];
+  final body = Uint8List.fromList(raw.sublist(4));
+  for (var i = 0; i < body.length; i++) {
+    body[i] ^= enKey[i % enKey.length];
+  }
+  try {
+    return utf8.decode(zlib.decode(body));
+  } catch (_) {
+    return '';
+  }
+}
+
+/// Converts KRC timestamped lines `[startMs,durMs]<...>word` to standard `[mm:ss.xx]line` LRC.
+String kgConvertKrcToLrc(String krcText) {
+  if (krcText.isEmpty) return '';
+  final lineRegex = RegExp(r'^\[(\d+),(\d+)\](.*)$');
+  final tagRegex = RegExp(r'<[^>]*>');
+  final out = StringBuffer();
+  for (final rawLine in krcText.split(RegExp(r'\r?\n'))) {
+    final trimmed = rawLine.trim();
+    if (trimmed.isEmpty) continue;
+    final match = lineRegex.firstMatch(trimmed);
+    if (match == null) continue;
+    final ms = int.tryParse(match.group(1) ?? '0') ?? 0;
+    final cleanText = (match.group(3) ?? '').replaceAll(tagRegex, '').trim();
+    if (cleanText.isEmpty) continue;
+    final min = (ms ~/ 60000).toString().padLeft(2, '0');
+    final sec = ((ms % 60000) ~/ 1000).toString().padLeft(2, '0');
+    final cs = ((ms % 1000) ~/ 10).toString().padLeft(2, '0');
+    out.writeln('[$min:$sec.$cs]$cleanText');
+  }
+  return out.toString();
+}

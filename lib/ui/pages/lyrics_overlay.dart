@@ -13,6 +13,7 @@ import '../../providers/settings_provider.dart';
 import '../../theme/apple_music_theme.dart';
 import '../widgets/album_art.dart';
 import '../widgets/artist_links.dart';
+import '../widgets/platform_badge.dart';
 import '../widgets/song_context_menu.dart';
 import 'login_dialog.dart';
 
@@ -71,14 +72,23 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
         fit: StackFit.expand,
         children: [
           if (song != null &&
-              song.coverUrl.trim().replaceFirst('http://', 'https://').startsWith('https://'))
-            Image(
-              image: NeteaseNetworkImage(
-                '${song.coverUrl.trim().replaceFirst('http://', 'https://')}?param=400y400',
-                fallbackUrl: song.coverUrl.trim().replaceFirst('http://', 'https://'),
-              ),
-              fit: BoxFit.cover,
-              errorBuilder: (_, _, _) => const SizedBox.shrink(),
+              (song.coverUrl.trim().startsWith('http://') ||
+                  song.coverUrl.trim().startsWith('https://')))
+            Builder(
+              builder: (context) {
+                final resolved = NeteaseNetworkImage.resolveArtworkUrl(
+                  song.coverUrl,
+                  targetPx: 400,
+                );
+                return Image(
+                  image: NeteaseNetworkImage(
+                    resolved.primary,
+                    fallbackUrl: resolved.fallback,
+                  ),
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                );
+              },
             ),
           ClipRect(
             child: BackdropFilter(
@@ -198,31 +208,36 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
     AuthState auth,
     SongItem song,
   ) {
+    final isPlatformLoggedIn = auth.isPlatformLoggedIn(song.platform);
+    final isLiked = auth.isSongLiked(song);
     return Tooltip(
-      message: auth.isLoggedIn
-          ? (auth.likedSongIds.contains(song.id) ? '取消喜欢' : '添加到「我喜欢的音乐」')
-          : '登录后添加到「我喜欢的音乐」',
+      message: song.isLocal
+          ? '本地歌曲'
+          : (isPlatformLoggedIn
+              ? (isLiked ? '取消喜欢' : '添加到「我喜欢的音乐」')
+              : '登录${song.platform.label}后添加到「我喜欢的音乐」'),
       child: IconButton(
-        onPressed: () async {
-          if (!auth.isLoggedIn) {
-            await showDialog<bool>(
-              context: context,
-              builder: (_) => const LoginDialog(),
-            );
-            return;
-          }
-          final res =
-              await ref.read(authProvider.notifier).toggleLike(song.id);
-          if (context.mounted) {
-            showAppToast(context, res.message);
-          }
-        },
+        onPressed: song.isLocal
+            ? null
+            : () async {
+                if (!isPlatformLoggedIn) {
+                  await showDialog<bool>(
+                    context: context,
+                    builder: (_) =>
+                        LoginDialog(initialPlatform: song.platform),
+                  );
+                  return;
+                }
+                final res = await ref
+                    .read(authProvider.notifier)
+                    .toggleLikeSong(song);
+                if (context.mounted) {
+                  showAppToast(context, res.message);
+                }
+              },
         icon: Icon(
-          auth.likedSongIds.contains(song.id)
-              ? CupertinoIcons.heart_fill
-              : CupertinoIcons.heart,
-          color:
-              auth.likedSongIds.contains(song.id) ? p.accent : Colors.white70,
+          isLiked ? CupertinoIcons.heart_fill : CupertinoIcons.heart,
+          color: isLiked ? p.accent : Colors.white70,
         ),
       ),
     );
@@ -464,15 +479,29 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(
-                                    song.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: isCompactWindow ? 17 : 21,
-                                      fontWeight: FontWeight.w700,
-                                      color: Colors.white,
-                                    ),
+                                  Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          song.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: isCompactWindow ? 17 : 21,
+                                            fontWeight: FontWeight.w700,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                      ),
+                                      if (!song.isLocal) ...[
+                                        const SizedBox(width: 8),
+                                        PlatformBadge(
+                                          platform: song.platform,
+                                          compact: true,
+                                          solid: true,
+                                        ),
+                                      ],
+                                    ],
                                   ),
                                   const SizedBox(height: 3),
                                   ArtistLinksText(
@@ -486,10 +515,7 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
                                         ? null
                                         : (artist) => ref
                                             .read(navigationProvider.notifier)
-                                            .openArtist(
-                                              artist.id,
-                                              title: artist.name,
-                                            ),
+                                            .openArtistItem(artist),
                                   ),
                                 ],
                               ),
@@ -699,15 +725,29 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                song.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 22,
-                                  fontWeight: FontWeight.w700,
-                                  color: Colors.white,
-                                ),
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      song.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 22,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                  if (!song.isLocal) ...[
+                                    const SizedBox(width: 8),
+                                    PlatformBadge(
+                                      platform: song.platform,
+                                      compact: true,
+                                      solid: true,
+                                    ),
+                                  ],
+                                ],
                               ),
                               const SizedBox(height: 4),
                               ArtistLinksText(
@@ -724,10 +764,7 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
                                     ? null
                                     : (artist) => ref
                                         .read(navigationProvider.notifier)
-                                        .openArtist(
-                                          artist.id,
-                                          title: artist.name,
-                                        ),
+                                        .openArtistItem(artist),
                               ),
                             ],
                           ),

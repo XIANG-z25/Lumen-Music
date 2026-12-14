@@ -12,14 +12,15 @@ import '../../providers/player_provider.dart';
 import '../../theme/apple_music_theme.dart';
 import '../widgets/album_art.dart';
 import '../widgets/artist_links.dart';
+import '../widgets/platform_badge.dart';
 import '../widgets/playlist_card.dart';
 import '../widgets/song_context_menu.dart';
 import '../widgets/song_row.dart';
 
 class ArtistDetailPage extends ConsumerStatefulWidget {
-  final int artistId;
+  final MediaTarget target;
 
-  const ArtistDetailPage({super.key, required this.artistId});
+  const ArtistDetailPage({super.key, required this.target});
 
   @override
   ConsumerState<ArtistDetailPage> createState() => _ArtistDetailPageState();
@@ -31,7 +32,7 @@ class _ArtistDetailPageState extends ConsumerState<ArtistDetailPage> {
   @override
   void didUpdateWidget(covariant ArtistDetailPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.artistId != widget.artistId) {
+    if (oldWidget.target != widget.target) {
       _showAllHotSongs = false;
     }
   }
@@ -39,9 +40,9 @@ class _ArtistDetailPageState extends ConsumerState<ArtistDetailPage> {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final asyncDetail = ref.watch(artistDetailProvider(widget.artistId));
-    final currentSongId =
-        ref.watch(playerProvider.select((s) => s.currentSong?.id));
+    final asyncDetail = ref.watch(artistDetailProvider(widget.target));
+    final currentSongKey =
+        ref.watch(playerProvider.select((s) => s.currentSong?.uniqueKey));
     final authState = ref.watch(authProvider);
     final navState = ref.watch(navigationProvider);
     final localMusic = ref.watch(localMusicProvider);
@@ -180,18 +181,22 @@ class _ArtistDetailPageState extends ConsumerState<ArtistDetailPage> {
                     return SongRow(
                       index: index,
                       song: song,
-                      isPlaying: currentSongId == song.id,
-                      isLiked: authState.likedSongIds.contains(song.id),
-                      badgeText:
-                          localMusic.isDownloaded(song.id) ? '已下载' : null,
+                      isPlaying: currentSongKey == song.uniqueKey,
+                      isLiked: authState.isSongLiked(song),
+                      badgeText: localMusic.isDownloaded(
+                        song.id,
+                        uniqueKey: song.uniqueKey,
+                      )
+                          ? '已下载'
+                          : null,
                       onTap: () => ref
                           .read(playerProvider.notifier)
                           .playQueue(hotSongs, initialIndex: index),
-                      onToggleLike: authState.isLoggedIn
+                      onToggleLike: authState.isPlatformLoggedIn(song.platform)
                           ? () async {
                               final res = await ref
                                   .read(authProvider.notifier)
-                                  .toggleLike(song.id);
+                                  .toggleLikeSong(song);
                               if (context.mounted) {
                                 showAppToast(context, res.message);
                               }
@@ -246,7 +251,7 @@ class _ArtistDetailPageState extends ConsumerState<ArtistDetailPage> {
                                   width: cardWidth,
                                   onTap: () => ref
                                       .read(navigationProvider.notifier)
-                                      .openAlbum(album.id, title: album.name),
+                                      .openAlbumItem(album),
                                 ),
                             ],
                           );
@@ -281,15 +286,26 @@ class _ArtistDetailPageState extends ConsumerState<ArtistDetailPage> {
         ],
       ),
       child: ClipOval(
-        child: url.startsWith('https://')
-            ? Image(
-                image: NeteaseNetworkImage('$url?param=320y320', fallbackUrl: url),
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => Icon(
-                  CupertinoIcons.person_fill,
-                  size: size * 0.44,
-                  color: p.textTertiary,
-                ),
+        child: url.startsWith('http://') || url.startsWith('https://')
+            ? Builder(
+                builder: (context) {
+                  final resolved = NeteaseNetworkImage.resolveArtworkUrl(
+                    url,
+                    targetPx: 320,
+                  );
+                  return Image(
+                    image: NeteaseNetworkImage(
+                      resolved.primary,
+                      fallbackUrl: resolved.fallback,
+                    ),
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => Icon(
+                      CupertinoIcons.person_fill,
+                      size: size * 0.44,
+                      color: p.textTertiary,
+                    ),
+                  );
+                },
               )
             : Icon(
                 CupertinoIcons.person_fill,
@@ -339,7 +355,9 @@ class _ArtistDetailPageState extends ConsumerState<ArtistDetailPage> {
     return Column(
       children: [
         _buildArtistAvatar(p, artist, 136),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
+        PlatformLabelChip(platform: artist.platform, compact: true),
+        const SizedBox(height: 8),
         Text(
           artist.name,
           maxLines: 2,
@@ -497,6 +515,8 @@ class _ArtistDetailPageState extends ConsumerState<ArtistDetailPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              PlatformLabelChip(platform: artist.platform),
+              const SizedBox(height: 8),
               Text(
                 artist.name,
                 maxLines: 2,

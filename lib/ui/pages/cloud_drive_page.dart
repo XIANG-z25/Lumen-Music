@@ -35,7 +35,9 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
   Future<void> _openLogin() async {
     final loggedIn = await showDialog<bool>(
       context: context,
-      builder: (_) => const LoginDialog(),
+      builder: (_) => const LoginDialog(
+        initialPlatform: MusicPlatform.netease,
+      ),
     );
     if (loggedIn == true && mounted) {
       ref.invalidate(cloudDriveProvider);
@@ -121,10 +123,11 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
   Widget build(BuildContext context) {
     final p = context.palette;
     final auth = ref.watch(authProvider);
+    final isNeteaseLoggedIn = auth.isPlatformLoggedIn(MusicPlatform.netease);
     final cloudAsync = ref.watch(cloudDriveProvider);
     final localMusic = ref.watch(localMusicProvider);
-    final currentSongId =
-        ref.watch(playerProvider.select((s) => s.currentSong?.id));
+    final currentSongKey =
+        ref.watch(playerProvider.select((s) => s.currentSong?.uniqueKey));
     final canGoBack = ref.watch(navigationProvider.select((n) => n.canGoBack));
     final isMobile = isMobileUi(context);
     final hPad = responsiveHorizontalPadding(context);
@@ -185,7 +188,7 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            auth.isLoggedIn
+                            isNeteaseLoggedIn
                                 ? '${cloudData.items.length} 首云盘歌曲'
                                 : '登录后同步网易云音乐云盘曲库',
                             style: TextStyle(
@@ -196,7 +199,7 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
                         ],
                       ),
                     ),
-                    if (auth.isLoggedIn) ...[
+                    if (isNeteaseLoggedIn) ...[
                       if (cloudAsync.isLoading)
                         const Padding(
                           padding: EdgeInsets.only(right: 10),
@@ -328,7 +331,7 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
             ),
           ),
         ),
-        if (!auth.isLoggedIn)
+        if (!isNeteaseLoggedIn)
           SliverFillRemaining(
             hasScrollBody: false,
             child: _CloudMessageState(
@@ -395,23 +398,26 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
               itemBuilder: (context, index) {
                 final item = filteredItems[index];
                 final song = item.song;
-                final isDownloaded = localMusic.isDownloaded(song.id);
+                final isDownloaded = localMusic.isDownloaded(
+                  song.id,
+                  uniqueKey: song.uniqueKey,
+                );
                 final badge = _badgeForItem(item, isDownloaded);
 
                 return SongRow(
                   index: index,
                   song: song,
-                  isPlaying: currentSongId == song.id,
-                  isLiked: auth.likedSongIds.contains(song.id),
+                  isPlaying: currentSongKey == song.uniqueKey,
+                  isLiked: auth.isSongLiked(song),
                   badgeText: badge.isEmpty ? null : badge,
                   onTap: () => ref
                       .read(playerProvider.notifier)
                       .playQueue(playableSongs, initialIndex: index),
-                  onToggleLike: item.isMatched
+                  onToggleLike: item.isMatched && isNeteaseLoggedIn
                       ? () async {
                           final res = await ref
                               .read(authProvider.notifier)
-                              .toggleLike(song.id);
+                              .toggleLikeSong(song);
                           if (context.mounted) {
                             showAppToast(context, res.message);
                           }

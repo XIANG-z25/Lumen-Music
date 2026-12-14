@@ -22,6 +22,7 @@ Future<void> showSongContextMenu({
   required Offset globalPosition,
   required SongItem song,
   int? removablePlaylistId,
+  PlaylistItem? removablePlaylist,
   bool isLocalList = false,
   VoidCallback? onRemoveLocal,
   VoidCallback? onRemoveFromCloud,
@@ -32,6 +33,7 @@ Future<void> showSongContextMenu({
       ref: ref,
       song: song,
       removablePlaylistId: removablePlaylistId,
+      removablePlaylist: removablePlaylist,
       isLocalList: isLocalList,
       onRemoveLocal: onRemoveLocal,
       onRemoveFromCloud: onRemoveFromCloud,
@@ -58,6 +60,7 @@ Future<void> showSongContextMenu({
       anchor: globalPosition,
       song: song,
       removablePlaylistId: removablePlaylistId,
+      removablePlaylist: removablePlaylist,
       isLocalList: isLocalList,
       onRemoveLocal: onRemoveLocal,
       onRemoveFromCloud: onRemoveFromCloud,
@@ -68,11 +71,27 @@ Future<void> showSongContextMenu({
   overlay.insert(entry);
 }
 
+List<PlaylistItem> _collectWritablePlaylistsForMenu(
+  AuthState auth,
+  MusicPlatform songPlatform,
+) {
+  final all = auth.allWritablePlaylists
+      .where((pl) => pl.id != auth.favoritePlaylistFor(pl.platform)?.id)
+      .toList();
+  all.sort((a, b) {
+    final aMatch = a.platform == songPlatform ? 0 : 1;
+    final bMatch = b.platform == songPlatform ? 0 : 1;
+    return aMatch.compareTo(bMatch);
+  });
+  return all;
+}
+
 Future<void> _showMobileSongActionSheet({
   required BuildContext hostContext,
   required WidgetRef ref,
   required SongItem song,
   int? removablePlaylistId,
+  PlaylistItem? removablePlaylist,
   bool isLocalList = false,
   VoidCallback? onRemoveLocal,
   VoidCallback? onRemoveFromCloud,
@@ -80,8 +99,11 @@ Future<void> _showMobileSongActionSheet({
   final auth = ref.read(authProvider);
   final localNotifier = ref.read(localMusicProvider.notifier);
   final playerState = ref.read(playerProvider);
-  final isLiked = auth.likedSongIds.contains(song.id);
-  final downloadedPath = localNotifier.getDownloadedFilePath(song.id) ??
+  final isLiked = auth.isSongLiked(song);
+  final downloadedPath = localNotifier.getDownloadedFilePath(
+        song.id,
+        uniqueKey: song.uniqueKey,
+      ) ??
       (song.isLocal ? song.localPath : null);
   final isDownloaded = downloadedPath != null;
 
@@ -107,12 +129,10 @@ Future<void> _showMobileSongActionSheet({
       var showQualityPicker = false;
       var showPlaylistPicker = false;
       var showArtistPicker = false;
-      final validArtists = song.artists.where((a) => a.id > 0).toList();
-      final canOpenAlbum = !song.isLocal && song.album.id > 0;
+      final validArtists = song.artists.where((a) => a.hasIdentity).toList();
+      final canOpenAlbum = !song.isLocal && song.album.hasIdentity;
       final canOpenArtist = !song.isLocal && validArtists.isNotEmpty;
-      final playlists = auth.createdPlaylists
-          .where((pl) => pl.id != auth.favoritePlaylist?.id)
-          .toList();
+      final playlists = _collectWritablePlaylistsForMenu(auth, song.platform);
 
       return StatefulBuilder(
         builder: (ctx, setSheetState) => Container(
@@ -212,7 +232,7 @@ Future<void> _showMobileSongActionSheet({
                           Navigator.of(sheetCtx).pop();
                           ref
                               .read(navigationProvider.notifier)
-                              .openAlbum(song.album.id, title: song.album.name);
+                              .openAlbumItem(song.album);
                         },
                       ),
                     if (canOpenArtist) ...[
@@ -231,10 +251,9 @@ Future<void> _showMobileSongActionSheet({
                         onTap: () {
                           if (validArtists.length == 1) {
                             Navigator.of(sheetCtx).pop();
-                            ref.read(navigationProvider.notifier).openArtist(
-                                  validArtists.first.id,
-                                  title: validArtists.first.name,
-                                );
+                            ref
+                                .read(navigationProvider.notifier)
+                                .openArtistItem(validArtists.first);
                           } else {
                             setSheetState(
                               () => showArtistPicker = !showArtistPicker,
@@ -259,10 +278,7 @@ Future<void> _showMobileSongActionSheet({
                                     Navigator.of(sheetCtx).pop();
                                     ref
                                         .read(navigationProvider.notifier)
-                                        .openArtist(
-                                          artist.id,
-                                          title: artist.name,
-                                        );
+                                        .openArtistItem(artist);
                                   },
                                 ),
                             ],
@@ -357,11 +373,22 @@ Future<void> _showMobileSongActionSheet({
                               label: '新建歌单并添加',
                               onTap: () async {
                                 Navigator.of(sheetCtx).pop();
-                                if (!auth.isLoggedIn) {
+                                final targetPlatform =
+                                    song.platform == MusicPlatform.kugou
+                                        ? (auth.isPlatformLoggedIn(
+                                                MusicPlatform.netease)
+                                            ? MusicPlatform.netease
+                                            : (auth.loggedInPlatforms.isNotEmpty
+                                                ? auth.loggedInPlatforms.first
+                                                : MusicPlatform.netease))
+                                        : song.platform;
+                                if (!auth.isPlatformLoggedIn(targetPlatform)) {
                                   if (hostContext.mounted) {
                                     await showDialog<bool>(
                                       context: hostContext,
-                                      builder: (_) => const LoginDialog(),
+                                      builder: (_) => LoginDialog(
+                                        initialPlatform: targetPlatform,
+                                      ),
                                     );
                                   }
                                   return;
@@ -373,17 +400,19 @@ Future<void> _showMobileSongActionSheet({
                                 if (name == null || name.trim().isEmpty) return;
                                 final created = await ref
                                     .read(authProvider.notifier)
-                                    .createPlaylist(name);
+                                    .createPlaylist(
+                                      name,
+                                      platform: targetPlatform,
+                                    );
                                 if (!created.ok || created.playlist == null) {
                                   toast(created.message);
                                   return;
                                 }
                                 final added = await ref
                                     .read(authProvider.notifier)
-                                    .addSongToPlaylist(
-                                      created.playlist!.id,
-                                      song.id,
-                                      created.playlist!.name,
+                                    .addSongToPlaylistItem(
+                                      created.playlist!,
+                                      song,
                                     );
                                 toast(added.message);
                               },
@@ -391,12 +420,19 @@ Future<void> _showMobileSongActionSheet({
                             for (final pl in playlists)
                               _MobileActionTile(
                                 icon: CupertinoIcons.music_note_list,
-                                label: pl.name,
+                                label: pl.platform == song.platform
+                                    ? '[${pl.platform.code}] ${pl.name}'
+                                    : '[${pl.platform.code}] ${pl.name} · 匹配平替',
                                 onTap: () async {
                                   Navigator.of(sheetCtx).pop();
+                                  if (pl.platform != song.platform) {
+                                    toast(
+                                      '正在${pl.platform.shortLabel}匹配「${song.name}」...',
+                                    );
+                                  }
                                   final res = await ref
                                       .read(authProvider.notifier)
-                                      .addSongToPlaylist(pl.id, song.id, pl.name);
+                                      .addSongToPlaylistItem(pl, song);
                                   toast(res.message);
                                 },
                               ),
@@ -408,37 +444,49 @@ Future<void> _showMobileSongActionSheet({
                       icon: isLiked
                           ? CupertinoIcons.heart_slash
                           : CupertinoIcons.heart_fill,
-                      label: isLiked ? '从「我喜欢的音乐」移除' : '添加到「我喜欢的音乐」',
+                      label: isLiked
+                          ? '从${song.platform.shortLabel}「我喜欢的音乐」移除'
+                          : '添加到${song.platform.shortLabel}「我喜欢的音乐」',
                       onTap: () async {
                         Navigator.of(sheetCtx).pop();
-                        if (!auth.isLoggedIn) {
+                        if (!auth.isPlatformLoggedIn(song.platform)) {
                           if (hostContext.mounted) {
                             await showDialog<bool>(
                               context: hostContext,
-                              builder: (_) => const LoginDialog(),
+                              builder: (_) => LoginDialog(
+                                initialPlatform: song.platform,
+                              ),
                             );
                           }
                           return;
                         }
                         final res = await ref
                             .read(authProvider.notifier)
-                            .toggleLike(song.id);
+                            .toggleLikeSong(song);
                         toast(res.message);
                       },
                     ),
                   ],
-                  if (removablePlaylistId != null && !song.isLocal)
+                  if ((removablePlaylist != null || removablePlaylistId != null) &&
+                      !song.isLocal)
                     _MobileActionTile(
                       icon: CupertinoIcons.trash,
                       label: '从当前歌单移除',
                       onTap: () async {
                         Navigator.of(sheetCtx).pop();
-                        final res = await ref
-                            .read(authProvider.notifier)
-                            .removeSongFromPlaylist(
-                              removablePlaylistId,
-                              song.id,
-                            );
+                        final res = removablePlaylist != null
+                            ? await ref
+                                .read(authProvider.notifier)
+                                .removeSongFromPlaylistItem(
+                                  removablePlaylist,
+                                  song,
+                                )
+                            : await ref
+                                .read(authProvider.notifier)
+                                .removeSongFromPlaylist(
+                                  removablePlaylistId!,
+                                  song.id,
+                                );
                         toast(res.message);
                       },
                     ),
@@ -517,6 +565,7 @@ class _SongContextMenuOverlay extends StatefulWidget {
   final Offset anchor;
   final SongItem song;
   final int? removablePlaylistId;
+  final PlaylistItem? removablePlaylist;
   final bool isLocalList;
   final VoidCallback? onRemoveLocal;
   final VoidCallback? onRemoveFromCloud;
@@ -528,6 +577,7 @@ class _SongContextMenuOverlay extends StatefulWidget {
     required this.anchor,
     required this.song,
     required this.removablePlaylistId,
+    this.removablePlaylist,
     required this.isLocalList,
     required this.onRemoveLocal,
     required this.onRemoveFromCloud,
@@ -580,11 +630,18 @@ class _SongContextMenuOverlayState extends State<_SongContextMenuOverlay> {
   Future<void> _promptCreateAndAddPlaylist() async {
     final auth = widget.ref.read(authProvider);
     widget.onDismiss();
-    if (!auth.isLoggedIn) {
+    final targetPlatform = widget.song.platform == MusicPlatform.kugou
+        ? (auth.isPlatformLoggedIn(MusicPlatform.netease)
+            ? MusicPlatform.netease
+            : (auth.loggedInPlatforms.isNotEmpty
+                ? auth.loggedInPlatforms.first
+                : MusicPlatform.netease))
+        : widget.song.platform;
+    if (!auth.isPlatformLoggedIn(targetPlatform)) {
       if (widget.hostContext.mounted) {
         await showDialog<bool>(
           context: widget.hostContext,
-          builder: (_) => const LoginDialog(),
+          builder: (_) => LoginDialog(initialPlatform: targetPlatform),
         );
       }
       return;
@@ -592,19 +649,16 @@ class _SongContextMenuOverlayState extends State<_SongContextMenuOverlay> {
     if (!widget.hostContext.mounted) return;
     final name = await showCreatePlaylistDialog(widget.hostContext);
     if (name == null || name.trim().isEmpty) return;
-    final created =
-        await widget.ref.read(authProvider.notifier).createPlaylist(name);
+    final created = await widget.ref
+        .read(authProvider.notifier)
+        .createPlaylist(name, platform: targetPlatform);
     if (!created.ok || created.playlist == null) {
       _toast(created.message);
       return;
     }
     final added = await widget.ref
         .read(authProvider.notifier)
-        .addSongToPlaylist(
-          created.playlist!.id,
-          widget.song.id,
-          created.playlist!.name,
-        );
+        .addSongToPlaylistItem(created.playlist!, widget.song);
     _toast(added.message);
   }
 
@@ -616,14 +670,16 @@ class _SongContextMenuOverlayState extends State<_SongContextMenuOverlay> {
     final localNotifier = widget.ref.read(localMusicProvider.notifier);
     final playerState = widget.ref.read(playerProvider);
 
-    final isLiked = auth.likedSongIds.contains(widget.song.id);
-    final downloadedPath =
-        localNotifier.getDownloadedFilePath(widget.song.id) ??
-            (widget.song.isLocal ? widget.song.localPath : null);
+    final isLiked = auth.isSongLiked(widget.song);
+    final downloadedPath = localNotifier.getDownloadedFilePath(
+          widget.song.id,
+          uniqueKey: widget.song.uniqueKey,
+        ) ??
+        (widget.song.isLocal ? widget.song.localPath : null);
     final isDownloaded = downloadedPath != null;
 
-    final validArtists = widget.song.artists.where((a) => a.id > 0).toList();
-    final canOpenAlbum = !widget.song.isLocal && widget.song.album.id > 0;
+    final validArtists = widget.song.artists.where((a) => a.hasIdentity).toList();
+    final canOpenAlbum = !widget.song.isLocal && widget.song.album.hasIdentity;
     final canOpenArtist = !widget.song.isLocal && validArtists.isNotEmpty;
     final estimatedHeight = widget.song.isLocal ? 255.0 : 426.0;
     final menuLeft = widget.anchor.dx + _menuWidth + 12 > screen.width
@@ -640,9 +696,8 @@ class _SongContextMenuOverlayState extends State<_SongContextMenuOverlay> {
     final submenuTop = (menuTop + _submenuTopOffset)
         .clamp(8.0, (screen.height - 280).clamp(8.0, screen.height - 40));
 
-    final playlists = auth.createdPlaylists
-        .where((pl) => pl.id != auth.favoritePlaylist?.id)
-        .toList();
+    final playlists =
+        _collectWritablePlaylistsForMenu(auth, widget.song.platform);
 
     return KeyboardListener(
       focusNode: _focusNode,
@@ -739,10 +794,7 @@ class _SongContextMenuOverlayState extends State<_SongContextMenuOverlay> {
                             widget.onDismiss();
                             widget.ref
                                 .read(navigationProvider.notifier)
-                                .openAlbum(
-                                  widget.song.album.id,
-                                  title: widget.song.album.name,
-                                );
+                                .openAlbumItem(widget.song.album);
                           },
                         ),
                       if (canOpenArtist)
@@ -762,10 +814,7 @@ class _SongContextMenuOverlayState extends State<_SongContextMenuOverlay> {
                               widget.onDismiss();
                               widget.ref
                                   .read(navigationProvider.notifier)
-                                  .openArtist(
-                                    validArtists.first.id,
-                                    title: validArtists.first.name,
-                                  );
+                                  .openArtistItem(validArtists.first);
                             } else {
                               setState(() {
                                 _submenu = _SubmenuType.artists;
@@ -826,28 +875,33 @@ class _SongContextMenuOverlayState extends State<_SongContextMenuOverlay> {
                         icon: isLiked
                             ? CupertinoIcons.heart_slash
                             : CupertinoIcons.heart_fill,
-                        label: isLiked ? '从「我喜欢的音乐」移除' : '添加到「我喜欢的音乐」',
+                        label: isLiked
+                            ? '从${widget.song.platform.shortLabel}「我喜欢的音乐」移除'
+                            : '添加到${widget.song.platform.shortLabel}「我喜欢的音乐」',
                         onHover: () =>
                             setState(() => _submenu = _SubmenuType.none),
                         onTap: () async {
                           widget.onDismiss();
-                          if (!auth.isLoggedIn) {
+                          if (!auth.isPlatformLoggedIn(widget.song.platform)) {
                             if (widget.hostContext.mounted) {
                               await showDialog<bool>(
                                 context: widget.hostContext,
-                                builder: (_) => const LoginDialog(),
+                                builder: (_) => LoginDialog(
+                                  initialPlatform: widget.song.platform,
+                                ),
                               );
                             }
                             return;
                           }
                           final res = await widget.ref
                               .read(authProvider.notifier)
-                              .toggleLike(widget.song.id);
+                              .toggleLikeSong(widget.song);
                           _toast(res.message);
                         },
                       ),
                     ],
-                    if (widget.removablePlaylistId != null &&
+                    if ((widget.removablePlaylist != null ||
+                            widget.removablePlaylistId != null) &&
                         !widget.song.isLocal) ...[
                       _ContextMenuTile(
                         icon: CupertinoIcons.trash,
@@ -856,12 +910,19 @@ class _SongContextMenuOverlayState extends State<_SongContextMenuOverlay> {
                             setState(() => _submenu = _SubmenuType.none),
                         onTap: () async {
                           widget.onDismiss();
-                          final res = await widget.ref
-                              .read(authProvider.notifier)
-                              .removeSongFromPlaylist(
-                                widget.removablePlaylistId!,
-                                widget.song.id,
-                              );
+                          final res = widget.removablePlaylist != null
+                              ? await widget.ref
+                                  .read(authProvider.notifier)
+                                  .removeSongFromPlaylistItem(
+                                    widget.removablePlaylist!,
+                                    widget.song,
+                                  )
+                              : await widget.ref
+                                  .read(authProvider.notifier)
+                                  .removeSongFromPlaylist(
+                                    widget.removablePlaylistId!,
+                                    widget.song.id,
+                                  );
                           _toast(res.message);
                         },
                       ),
@@ -927,7 +988,7 @@ class _SongContextMenuOverlayState extends State<_SongContextMenuOverlay> {
                                 widget.onDismiss();
                                 widget.ref
                                     .read(navigationProvider.notifier)
-                                    .openArtist(artist.id, title: artist.name);
+                                    .openArtistItem(artist);
                               },
                             ),
                         ],
@@ -995,16 +1056,19 @@ class _SongContextMenuOverlayState extends State<_SongContextMenuOverlay> {
                             for (final pl in playlists)
                               _ContextMenuTile(
                                 icon: CupertinoIcons.music_note_list,
-                                label: pl.name,
+                                label: pl.platform == widget.song.platform
+                                    ? '[${pl.platform.code}] ${pl.name}'
+                                    : '[${pl.platform.code}] ${pl.name} · 匹配平替',
                                 onTap: () async {
                                   widget.onDismiss();
+                                  if (pl.platform != widget.song.platform) {
+                                    _toast(
+                                      '正在${pl.platform.shortLabel}匹配「${widget.song.name}」...',
+                                    );
+                                  }
                                   final res = await widget.ref
                                       .read(authProvider.notifier)
-                                      .addSongToPlaylist(
-                                        pl.id,
-                                        widget.song.id,
-                                        pl.name,
-                                      );
+                                      .addSongToPlaylistItem(pl, widget.song);
                                   _toast(res.message);
                                 },
                               ),

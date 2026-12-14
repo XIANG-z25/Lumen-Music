@@ -8,6 +8,7 @@ import '../../providers/navigation_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../theme/apple_music_theme.dart';
 import 'album_art.dart';
+import 'platform_badge.dart';
 
 class QueueDrawer extends ConsumerWidget {
   final bool darkGlass;
@@ -165,7 +166,11 @@ class QueueDrawer extends ConsumerWidget {
                                           ),
                                           const SizedBox(height: 2),
                                           Text(
-                                            song.artistNames,
+                                            song.album.name.isNotEmpty &&
+                                                    song.album.name != '未知专辑' &&
+                                                    !song.isLocal
+                                                ? '${song.artistNames} · ${song.album.name}'
+                                                : song.artistNames,
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: TextStyle(
@@ -178,6 +183,13 @@ class QueueDrawer extends ConsumerWidget {
                                         ],
                                       ),
                                     ),
+                                    if (!song.isLocal) ...[
+                                      const SizedBox(width: 6),
+                                      PlatformBadge(
+                                        platform: song.platform,
+                                        compact: true,
+                                      ),
+                                    ],
                                     if (isCurrent) ...[
                                       const SizedBox(width: 8),
                                       Icon(

@@ -93,8 +93,8 @@ class _LocalMusicPageState extends ConsumerState<LocalMusicPage> {
   Widget build(BuildContext context) {
     final p = context.palette;
     final local = ref.watch(localMusicProvider);
-    final currentSongId =
-        ref.watch(playerProvider.select((s) => s.currentSong?.id));
+    final currentSongKey =
+        ref.watch(playerProvider.select((s) => s.currentSong?.uniqueKey));
 
     final downloadedSongs =
         local.downloadedTracks.map((d) => d.song).toList();
@@ -105,9 +105,10 @@ class _LocalMusicPageState extends ConsumerState<LocalMusicPage> {
       _LocalTab.scanned => scannedSongs,
     };
 
-    final downloadedBadges = <int, String>{
+    final downloadedBadges = <String, String>{
       for (final d in local.downloadedTracks)
-        d.song.id: d.qualityLabel.isNotEmpty ? d.qualityLabel : '已下载',
+        d.song.uniqueKey:
+            d.qualityLabel.isNotEmpty ? d.qualityLabel : '已下载',
     };
 
     final canGoBack = ref.watch(navigationProvider.select((n) => n.canGoBack));
@@ -487,14 +488,15 @@ class _LocalMusicPageState extends ConsumerState<LocalMusicPage> {
               itemCount: displayedSongs.length,
               itemBuilder: (context, index) {
                 final song = displayedSongs[index];
-                final isDownloadedItem = downloadedBadges.containsKey(song.id);
+                final isDownloadedItem =
+                    downloadedBadges.containsKey(song.uniqueKey);
                 final badge = isDownloadedItem
-                    ? downloadedBadges[song.id]
+                    ? downloadedBadges[song.uniqueKey]
                     : '本地文件';
                 return SongRow(
                   index: index,
                   song: song,
-                  isPlaying: currentSongId == song.id,
+                  isPlaying: currentSongKey == song.uniqueKey,
                   isLiked: false,
                   badgeText: badge,
                   onTap: () => ref

@@ -2,17 +2,21 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../models/music_models.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/local_music_provider.dart';
 import '../../providers/navigation_provider.dart';
+import '../../providers/settings_provider.dart';
 import '../../theme/apple_music_theme.dart';
 import '../widgets/album_art.dart';
+import '../widgets/platform_account_menu.dart';
+import '../widgets/platform_badge.dart';
 import '../widgets/playlist_card.dart';
 import 'login_dialog.dart';
 
-/// iOS Apple Music-style Library home page with grouped rows and a recent
-/// playlists/albums preview grid.
+/// iOS Apple Music-style Library home page supporting both single-platform
+/// mode and multi-platform Aggregation Mode.
 class MobileLibraryHomePage extends ConsumerWidget {
   const MobileLibraryHomePage({super.key});
 
@@ -20,37 +24,63 @@ class MobileLibraryHomePage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.palette;
     final auth = ref.watch(authProvider);
+    final settings = ref.watch(settingsProvider);
+    final activePlatform = ref.watch(effectivePlatformProvider);
     final local = ref.watch(localMusicProvider);
-    final cloudCount = auth.isLoggedIn
+    final neSession = auth.sessionFor(MusicPlatform.netease);
+    final cloudCount = neSession != null
         ? ref.watch(cloudDriveProvider).asData?.value.items.length
         : null;
     final hPad = responsiveHorizontalPadding(context);
 
     final localCount =
         local.downloadedTracks.length + local.scannedTracks.length;
-    final previewPlaylists = [
-      ...auth.createdPlaylists,
-      ...auth.subscribedPlaylists,
-    ];
+
+    if (!settings.aggregationMode) {
+      return _buildSinglePlatformLibrary(
+        context,
+        ref,
+        p,
+        auth,
+        activePlatform,
+        localCount,
+        cloudCount,
+        hPad,
+      );
+    }
+
+    return _buildAggregatedLibrary(
+      context,
+      ref,
+      p,
+      auth,
+      localCount,
+      cloudCount,
+      hPad,
+    );
+  }
+
+  Widget _buildSinglePlatformLibrary(
+    BuildContext context,
+    WidgetRef ref,
+    ThemePalette p,
+    AuthState auth,
+    MusicPlatform platform,
+    int localCount,
+    int? cloudCount,
+    double hPad,
+  ) {
+    final loggedIn = auth.isPlatformLoggedIn(platform);
+    final created = auth.createdPlaylistsFor(platform);
+    final subscribed = auth.subscribedPlaylistsFor(platform);
+    final albums = auth.subscribedAlbumsFor(platform);
+    final fav = auth.favoritePlaylistFor(platform);
+    final previewPlaylists = [...created, ...subscribed];
 
     return ListView(
       padding: EdgeInsets.fromLTRB(hPad, 16, hPad, 120),
       children: [
-        Row(
-          children: [
-            Text(
-              '资料库',
-              style: TextStyle(
-                fontSize: 32,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -0.6,
-                color: p.textPrimary,
-              ),
-            ),
-            const Spacer(),
-            MobileAccountAvatarButton(auth: auth),
-          ],
-        ),
+        _buildHeader(context, p, auth, settingsLabel: platform.shortLabel, platform: platform),
         const SizedBox(height: 12),
         Container(
           decoration: BoxDecoration(
@@ -64,15 +94,12 @@ class MobileLibraryHomePage extends ConsumerWidget {
                 icon: CupertinoIcons.heart_fill,
                 label: '我喜欢的音乐',
                 onTap: () {
-                  final fav = auth.favoritePlaylist;
                   if (fav != null) {
-                    ref
-                        .read(navigationProvider.notifier)
-                        .openPlaylist(fav.id, title: fav.name);
+                    ref.read(navigationProvider.notifier).openPlaylistItem(fav);
                   } else {
                     showDialog<bool>(
                       context: context,
-                      builder: (_) => const LoginDialog(),
+                      builder: (_) => LoginDialog(initialPlatform: platform),
                     );
                   }
                 },
@@ -81,9 +108,7 @@ class MobileLibraryHomePage extends ConsumerWidget {
               _LibraryMenuRow(
                 icon: CupertinoIcons.music_albums_fill,
                 label: '我创建的歌单',
-                countText: auth.isLoggedIn
-                    ? '${auth.createdPlaylists.length}'
-                    : null,
+                countText: loggedIn ? '${created.length}' : null,
                 onTap: () => ref
                     .read(navigationProvider.notifier)
                     .pushSection(AppSection.createdPlaylists),
@@ -92,9 +117,7 @@ class MobileLibraryHomePage extends ConsumerWidget {
               _LibraryMenuRow(
                 icon: CupertinoIcons.music_note_list,
                 label: '我收藏的歌单',
-                countText: auth.isLoggedIn
-                    ? '${auth.subscribedPlaylists.length}'
-                    : null,
+                countText: loggedIn ? '${subscribed.length}' : null,
                 onTap: () => ref
                     .read(navigationProvider.notifier)
                     .pushSection(AppSection.subscribedPlaylists),
@@ -103,9 +126,7 @@ class MobileLibraryHomePage extends ConsumerWidget {
               _LibraryMenuRow(
                 icon: Icons.album_rounded,
                 label: '我收藏的专辑',
-                countText: auth.isLoggedIn
-                    ? '${auth.subscribedAlbums.length}'
-                    : null,
+                countText: loggedIn ? '${albums.length}' : null,
                 onTap: () => ref
                     .read(navigationProvider.notifier)
                     .pushSection(AppSection.subscribedAlbums),
@@ -127,58 +148,25 @@ class MobileLibraryHomePage extends ConsumerWidget {
                     .read(navigationProvider.notifier)
                     .pushSection(AppSection.localMusic),
               ),
-              Divider(color: p.divider, height: 1, indent: 50),
-              _LibraryMenuRow(
-                icon: CupertinoIcons.cloud_fill,
-                label: '我的云盘',
-                countText: cloudCount != null ? '$cloudCount' : null,
-                onTap: () => ref
-                    .read(navigationProvider.notifier)
-                    .pushSection(AppSection.cloudDrive),
-              ),
+              if (platform == MusicPlatform.netease) ...[
+                Divider(color: p.divider, height: 1, indent: 50),
+                _LibraryMenuRow(
+                  icon: CupertinoIcons.cloud_fill,
+                  label: '我的云盘',
+                  countText: cloudCount != null ? '$cloudCount' : null,
+                  onTap: () => ref
+                      .read(navigationProvider.notifier)
+                      .pushSection(AppSection.cloudDrive),
+                ),
+              ],
             ],
           ),
         ),
-        if (!auth.isLoggedIn) ...[
+        if (!loggedIn) ...[
           const SizedBox(height: 20),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: p.surfaceCard,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: p.divider),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  CupertinoIcons.person_crop_circle,
-                  size: 30,
-                  color: p.accent,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    '登录网易云账号同步自建歌单、收藏歌单、收藏专辑与红心歌曲',
-                    style: TextStyle(fontSize: 13, color: p.textSecondary),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                FilledButton(
-                  onPressed: () => showDialog<bool>(
-                    context: context,
-                    builder: (_) => const LoginDialog(),
-                  ),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: p.accent,
-                    foregroundColor: Colors.white,
-                  ),
-                  child: const Text('登录'),
-                ),
-              ],
-            ),
-          ),
+          _buildLoginPromptCard(context, p, platform),
         ],
-        if (previewPlaylists.isNotEmpty || auth.subscribedAlbums.isNotEmpty) ...[
+        if (previewPlaylists.isNotEmpty || albums.isNotEmpty) ...[
           const SizedBox(height: 26),
           Text(
             '最近同步',
@@ -202,15 +190,15 @@ class MobileLibraryHomePage extends ConsumerWidget {
                       width: cardWidth,
                       onTap: () => ref
                           .read(navigationProvider.notifier)
-                          .openPlaylist(pl.id, title: pl.name),
+                          .openPlaylistItem(pl),
                     ),
-                  for (final al in auth.subscribedAlbums.take(4))
+                  for (final al in albums.take(4))
                     AlbumCard(
                       album: al,
                       width: cardWidth,
                       onTap: () => ref
                           .read(navigationProvider.notifier)
-                          .openAlbum(al.id, title: al.name),
+                          .openAlbumItem(al),
                     ),
                 ],
               );
@@ -218,6 +206,153 @@ class MobileLibraryHomePage extends ConsumerWidget {
           ),
         ],
       ],
+    );
+  }
+
+  Widget _buildAggregatedLibrary(
+    BuildContext context,
+    WidgetRef ref,
+    ThemePalette p,
+    AuthState auth,
+    int localCount,
+    int? cloudCount,
+    double hPad,
+  ) {
+    final loggedIn = auth.loggedInPlatforms;
+    return ListView(
+      padding: EdgeInsets.fromLTRB(hPad, 16, hPad, 120),
+      children: [
+        _buildHeader(context, p, auth, settingsLabel: '聚合模式'),
+        const SizedBox(height: 12),
+        Container(
+          decoration: BoxDecoration(
+            color: p.surfaceCard,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: p.divider),
+          ),
+          child: Column(
+            children: [
+              _LibraryMenuRow(
+                icon: CupertinoIcons.clock_fill,
+                label: '最近播放（全部平台）',
+                onTap: () => ref
+                    .read(navigationProvider.notifier)
+                    .pushSection(AppSection.recentPlayed),
+              ),
+              Divider(color: p.divider, height: 1, indent: 50),
+              _LibraryMenuRow(
+                icon: CupertinoIcons.folder_fill,
+                label: '本地音乐',
+                countText: localCount > 0 ? '$localCount' : null,
+                onTap: () => ref
+                    .read(navigationProvider.notifier)
+                    .pushSection(AppSection.localMusic),
+              ),
+            ],
+          ),
+        ),
+        if (loggedIn.isEmpty) ...[
+          const SizedBox(height: 20),
+          _buildLoginPromptCard(context, p, MusicPlatform.netease, multi: true),
+        ] else
+          for (final plat in loggedIn) ...[
+            const SizedBox(height: 20),
+            _MobileCollapsiblePlatformSection(
+              platform: plat,
+              auth: auth,
+              cloudCount: cloudCount,
+            ),
+          ],
+      ],
+    );
+  }
+
+  Widget _buildHeader(
+    BuildContext context,
+    ThemePalette p,
+    AuthState auth, {
+    required String settingsLabel,
+    MusicPlatform? platform,
+  }) {
+    return Row(
+      children: [
+        Text(
+          '资料库',
+          style: TextStyle(
+            fontSize: 32,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.6,
+            color: p.textPrimary,
+          ),
+        ),
+        const SizedBox(width: 10),
+        if (platform != null)
+          PlatformLabelChip(platform: platform, compact: true)
+        else
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+            decoration: BoxDecoration(
+              color: p.accent.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              settingsLabel,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: p.accent,
+              ),
+            ),
+          ),
+        const Spacer(),
+        MobileAccountAvatarButton(auth: auth),
+      ],
+    );
+  }
+
+  Widget _buildLoginPromptCard(
+    BuildContext context,
+    ThemePalette p,
+    MusicPlatform platform, {
+    bool multi = false,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: p.surfaceCard,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: p.divider),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            CupertinoIcons.person_crop_circle,
+            size: 30,
+            color: p.accent,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              multi
+                  ? '尚未登录任何音乐平台，点击右上角头像或下方按钮登录网易云 / QQ / 酷狗'
+                  : '登录${platform.label}账号同步歌单与红心歌曲',
+              style: TextStyle(fontSize: 13, color: p.textSecondary),
+            ),
+          ),
+          const SizedBox(width: 10),
+          FilledButton(
+            onPressed: () => showDialog<bool>(
+              context: context,
+              builder: (_) => LoginDialog(initialPlatform: platform),
+            ),
+            style: FilledButton.styleFrom(
+              backgroundColor: p.accent,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('登录'),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -230,13 +365,15 @@ class MobileAccountAvatarButton extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.palette;
-    final avatarUrl = auth.user?.avatarUrl ?? '';
+    final activePlatform = ref.watch(effectivePlatformProvider);
+    final profile = auth.profileFor(activePlatform) ?? auth.user;
+    final avatarUrl = profile?.avatarUrl ?? '';
     return GestureDetector(
-      onTap: () => ref.read(navigationProvider.notifier).openSettings(),
+      onTap: () => showPlatformAccountMenu(context),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (auth.isLoggedIn && avatarUrl.isNotEmpty)
+          if (profile != null && avatarUrl.isNotEmpty)
             CircleAvatar(
               radius: 17,
               backgroundColor: p.surfaceElevated,
@@ -254,6 +391,167 @@ class MobileAccountAvatarButton extends ConsumerWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+class _MobileCollapsiblePlatformSection extends ConsumerStatefulWidget {
+  final MusicPlatform platform;
+  final AuthState auth;
+  final int? cloudCount;
+
+  const _MobileCollapsiblePlatformSection({
+    required this.platform,
+    required this.auth,
+    required this.cloudCount,
+  });
+
+  @override
+  ConsumerState<_MobileCollapsiblePlatformSection> createState() =>
+      _MobileCollapsiblePlatformSectionState();
+}
+
+class _MobileCollapsiblePlatformSectionState
+    extends ConsumerState<_MobileCollapsiblePlatformSection> {
+  bool _expanded = true;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final plat = widget.platform;
+    final auth = widget.auth;
+    final fav = auth.favoritePlaylistFor(plat);
+    final created = auth.createdPlaylistsFor(plat);
+    final subscribed = auth.subscribedPlaylistsFor(plat);
+    final albums = auth.subscribedAlbumsFor(plat);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => setState(() => _expanded = !_expanded),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              children: [
+                PlatformBadge(platform: plat),
+                const SizedBox(width: 8),
+                Text(
+                  plat.label,
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: p.textPrimary,
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  auth.profileFor(plat)?.nickname ?? '',
+                  style: TextStyle(fontSize: 12.5, color: p.textSecondary),
+                ),
+                const SizedBox(width: 6),
+                AnimatedRotation(
+                  turns: _expanded ? 0.25 : 0.0,
+                  duration: const Duration(milliseconds: 180),
+                  child: Icon(
+                    CupertinoIcons.chevron_right,
+                    size: 14,
+                    color: p.textTertiary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: !_expanded
+              ? const SizedBox.shrink()
+              : Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: p.surfaceCard,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: p.divider),
+                    ),
+                    child: Column(
+                      children: [
+                        _LibraryMenuRow(
+                          icon: CupertinoIcons.heart_fill,
+                          label: '我喜欢的音乐',
+                          countText: fav != null && fav.trackCount > 0
+                              ? '${fav.trackCount}'
+                              : null,
+                          onTap: () {
+                            if (fav != null) {
+                              ref
+                                  .read(navigationProvider.notifier)
+                                  .openPlaylistItem(fav);
+                            }
+                          },
+                        ),
+                        Divider(color: p.divider, height: 1, indent: 50),
+                        _LibraryMenuRow(
+                          icon: CupertinoIcons.music_albums_fill,
+                          label: '我创建的歌单',
+                          countText: '${created.length}',
+                          onTap: () => ref
+                              .read(navigationProvider.notifier)
+                              .pushSection(
+                                AppSection.createdPlaylists,
+                                platform: plat,
+                              ),
+                        ),
+                        Divider(color: p.divider, height: 1, indent: 50),
+                        _LibraryMenuRow(
+                          icon: CupertinoIcons.music_note_list,
+                          label: '我收藏的歌单',
+                          countText: '${subscribed.length}',
+                          onTap: () => ref
+                              .read(navigationProvider.notifier)
+                              .pushSection(
+                                AppSection.subscribedPlaylists,
+                                platform: plat,
+                              ),
+                        ),
+                        Divider(color: p.divider, height: 1, indent: 50),
+                        _LibraryMenuRow(
+                          icon: Icons.album_rounded,
+                          label: '我收藏的专辑',
+                          countText: '${albums.length}',
+                          onTap: () => ref
+                              .read(navigationProvider.notifier)
+                              .pushSection(
+                                AppSection.subscribedAlbums,
+                                platform: plat,
+                              ),
+                        ),
+                        if (plat == MusicPlatform.netease) ...[
+                          Divider(color: p.divider, height: 1, indent: 50),
+                          _LibraryMenuRow(
+                            icon: CupertinoIcons.cloud_fill,
+                            label: '我的云盘',
+                            countText: widget.cloudCount != null
+                                ? '${widget.cloudCount}'
+                                : null,
+                            onTap: () => ref
+                                .read(navigationProvider.notifier)
+                                .pushSection(
+                                  AppSection.cloudDrive,
+                                  platform: plat,
+                                ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+        ),
+      ],
     );
   }
 }
@@ -301,8 +599,8 @@ class _LibraryMenuRow extends StatelessWidget {
               const SizedBox(width: 6),
             ],
             Icon(
-              CupertinoIcons.chevron_forward,
-              size: 16,
+              CupertinoIcons.chevron_right,
+              size: 15,
               color: p.textTertiary,
             ),
           ],

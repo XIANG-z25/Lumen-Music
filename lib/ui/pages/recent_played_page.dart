@@ -5,17 +5,21 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api/netease_client.dart';
 import '../../models/music_models.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/library_provider.dart';
 import '../../providers/local_music_provider.dart';
 import '../../providers/navigation_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/recent_play_provider.dart';
+import '../../providers/settings_provider.dart';
 import '../../theme/apple_music_theme.dart';
+import '../widgets/platform_account_menu.dart';
+import '../widgets/platform_badge.dart';
 import '../widgets/song_context_menu.dart';
 import '../widgets/song_row.dart';
 
 final _cloudRecentSongsProvider = FutureProvider<List<SongItem>>((ref) async {
   final auth = ref.watch(authProvider);
-  if (!auth.isLoggedIn) return const [];
+  if (!auth.isPlatformLoggedIn(MusicPlatform.netease)) return const [];
   return NeteaseClient.instance.getRecentSongs(limit: 100);
 });
 
@@ -27,19 +31,32 @@ class RecentPlayedPage extends ConsumerWidget {
     final p = context.palette;
     final localSongs = ref.watch(recentPlayedSongsProvider);
     final cloudAsync = ref.watch(_cloudRecentSongsProvider);
-    final currentSongId =
-        ref.watch(playerProvider.select((s) => s.currentSong?.id));
+    final currentSongKey =
+        ref.watch(playerProvider.select((s) => s.currentSong?.uniqueKey));
     final auth = ref.watch(authProvider);
     final localMusic = ref.watch(localMusicProvider);
+    final settings = ref.watch(settingsProvider);
+    final activePlatform = ref.watch(effectivePlatformProvider);
 
     final cloudSongs = cloudAsync.asData?.value ?? const <SongItem>[];
-    final seen = <int>{};
+    final seen = <String>{};
     final songs = <SongItem>[];
+    void addIfVisible(SongItem s) {
+      if (!settings.aggregationMode &&
+          !s.isLocal &&
+          s.platform != activePlatform) {
+        return;
+      }
+      if (seen.add(s.uniqueKey)) {
+        songs.add(s);
+      }
+    }
+
     for (final s in localSongs) {
-      if (seen.add(s.id)) songs.add(s);
+      addIfVisible(s);
     }
     for (final s in cloudSongs) {
-      if (seen.add(s.id)) songs.add(s);
+      addIfVisible(s);
     }
 
     final canGoBack = ref.watch(navigationProvider.select((n) => n.canGoBack));
@@ -89,14 +106,49 @@ class RecentPlayedPage extends ConsumerWidget {
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          '最近播放',
-                          style: TextStyle(
-                            fontSize: isMobile ? 28 : 32,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.6,
-                            color: p.textPrimary,
-                          ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '最近播放',
+                              style: TextStyle(
+                                fontSize: isMobile ? 28 : 32,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.6,
+                                color: p.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            GestureDetector(
+                              onTap: () => showPlatformAccountMenu(context),
+                              child: settings.aggregationMode
+                                  ? Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: p.accentSoft,
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: p.accent.withValues(alpha: 0.35),
+                                        ),
+                                      ),
+                                      child: Text(
+                                        '全平台',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                          color: p.accent,
+                                        ),
+                                      ),
+                                    )
+                                  : PlatformLabelChip(
+                                      platform: activePlatform,
+                                      compact: true,
+                                    ),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 4),
                         Text(
@@ -116,7 +168,9 @@ class RecentPlayedPage extends ConsumerWidget {
                             padding: EdgeInsets.only(right: 12),
                             child: CupertinoActivityIndicator(radius: 9),
                           ),
-                        if (auth.isLoggedIn)
+                        if (auth.isPlatformLoggedIn(MusicPlatform.netease) &&
+                            (settings.aggregationMode ||
+                                activePlatform == MusicPlatform.netease))
                           IconButton(
                             tooltip: '同步云端最近播放',
                             onPressed: () =>
@@ -231,23 +285,27 @@ class RecentPlayedPage extends ConsumerWidget {
               itemCount: songs.length,
               itemBuilder: (context, index) {
                 final song = songs[index];
-                final isDownloaded = localMusic.isDownloaded(song.id);
+                final isDownloaded = localMusic.isDownloaded(
+                  song.id,
+                  uniqueKey: song.uniqueKey,
+                );
                 return SongRow(
                   index: index,
                   song: song,
-                  isPlaying: currentSongId == song.id,
-                  isLiked: auth.likedSongIds.contains(song.id),
+                  isPlaying: currentSongKey == song.uniqueKey,
+                  isLiked: auth.isSongLiked(song),
                   badgeText: song.isLocal
                       ? '本地'
                       : (isDownloaded ? '已下载' : null),
                   onTap: () => ref
                       .read(playerProvider.notifier)
                       .playQueue(songs, initialIndex: index),
-                  onToggleLike: !song.isLocal
+                  onToggleLike: !song.isLocal &&
+                          auth.isPlatformLoggedIn(song.platform)
                       ? () async {
                           final res = await ref
                               .read(authProvider.notifier)
-                              .toggleLike(song.id);
+                              .toggleLikeSong(song);
                           if (context.mounted) {
                             showAppToast(context, res.message);
                           }

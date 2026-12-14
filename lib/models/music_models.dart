@@ -1,3 +1,85 @@
+enum MusicPlatform {
+  netease(
+    code: 'W',
+    apiId: 'netease',
+    label: '网易云音乐',
+    shortLabel: '网易云',
+    colorValue: 0xFFE60026,
+  ),
+  qq(
+    code: 'Q',
+    apiId: 'qq',
+    label: 'QQ 音乐',
+    shortLabel: 'QQ音乐',
+    colorValue: 0xFF14B866,
+  ),
+  kugou(
+    code: 'K',
+    apiId: 'kugou',
+    label: '酷狗音乐',
+    shortLabel: '酷狗',
+    colorValue: 0xFF237BFF,
+  );
+
+  final String code;
+  final String apiId;
+  final String label;
+  final String shortLabel;
+  final int colorValue;
+
+  const MusicPlatform({
+    required this.code,
+    required this.apiId,
+    required this.label,
+    required this.shortLabel,
+    required this.colorValue,
+  });
+
+  static MusicPlatform fromCode(String? raw) {
+    final normalized = (raw ?? '').trim().toLowerCase();
+    return switch (normalized) {
+      'q' || 'qq' => MusicPlatform.qq,
+      'k' || 'kg' || 'kugou' => MusicPlatform.kugou,
+      _ => MusicPlatform.netease,
+    };
+  }
+}
+
+class MediaTarget {
+  final MusicPlatform platform;
+  final int id;
+  final String? sourceId;
+  final int dirId;
+  final int listId;
+  final String? title;
+  final String? coverUrl;
+  final bool isChart;
+  final bool isLikedPlaylist;
+
+  const MediaTarget({
+    this.platform = MusicPlatform.netease,
+    this.id = 0,
+    this.sourceId,
+    this.dirId = 0,
+    this.listId = 0,
+    this.title,
+    this.coverUrl,
+    this.isChart = false,
+    this.isLikedPlaylist = false,
+  });
+
+  String get stableKey =>
+      '${platform.code}:$id:${sourceId ?? ''}:$dirId:$listId:${isChart ? 1 : 0}:${isLikedPlaylist ? 1 : 0}';
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MediaTarget && other.stableKey == stableKey;
+
+  @override
+  int get hashCode => stableKey.hashCode;
+}
+
 enum AudioQuality {
   standard('standard', '标准', '128 kbps'),
   exhigh('exhigh', '极高', '320 kbps'),
@@ -24,6 +106,8 @@ class SongUrlInfo {
   final int bitrate;
   final int sampleRate;
   final String level;
+  final Map<String, String> headers;
+  final bool isTrial;
 
   const SongUrlInfo({
     required this.url,
@@ -31,20 +115,22 @@ class SongUrlInfo {
     required this.bitrate,
     required this.sampleRate,
     required this.level,
+    this.headers = const {},
+    this.isTrial = false,
   });
 
   String get badgeLabel {
     if (level == 'hires' || level == 'jymaster' || level == 'sky') {
       final khz = sampleRate > 0 ? ' ${(sampleRate / 1000).toStringAsFixed(0)}kHz' : '';
-      return 'Hi-Res$khz';
+      return isTrial ? 'Hi-Res$khz · 试听' : 'Hi-Res$khz';
     }
     if (level == 'lossless' || type.toLowerCase() == 'flac') {
-      return '无损 FLAC';
+      return isTrial ? '无损 FLAC · 试听' : '无损 FLAC';
     }
     if (level == 'exhigh' || bitrate >= 300000) {
-      return '极高 320k';
+      return isTrial ? '极高 320k · 试听' : '极高 320k';
     }
-    return '标准';
+    return isTrial ? '试听' : '标准';
   }
 }
 
@@ -54,6 +140,8 @@ class UserProfile {
   final String avatarUrl;
   final String signature;
   final int vipType;
+  final MusicPlatform platform;
+  final String? secondaryId;
 
   const UserProfile({
     required this.userId,
@@ -61,15 +149,30 @@ class UserProfile {
     required this.avatarUrl,
     this.signature = '',
     this.vipType = 0,
+    this.platform = MusicPlatform.netease,
+    this.secondaryId,
   });
 
+  Map<String, dynamic> toJson() => {
+        'userId': userId,
+        'nickname': nickname,
+        'avatarUrl': avatarUrl,
+        'signature': signature,
+        'vipType': vipType,
+        'platform': platform.code,
+        if (secondaryId != null) 'secondaryId': secondaryId,
+      };
+
   factory UserProfile.fromJson(Map<String, dynamic> json) {
+    final plat = MusicPlatform.fromCode(json['platform']?.toString());
     return UserProfile(
       userId: (json['userId'] as num?)?.toInt() ?? 0,
-      nickname: json['nickname']?.toString() ?? '网易云用户',
+      nickname: json['nickname']?.toString() ?? '${plat.shortLabel}用户',
       avatarUrl: (json['avatarUrl']?.toString() ?? '').replaceFirst('http://', 'https://'),
       signature: json['signature']?.toString() ?? '',
       vipType: (json['vipType'] as num?)?.toInt() ?? 0,
+      platform: plat,
+      secondaryId: json['secondaryId']?.toString(),
     );
   }
 }
@@ -82,6 +185,8 @@ class ArtistItem {
   final List<String> alias;
   final int musicSize;
   final int albumSize;
+  final MusicPlatform platform;
+  final String? sourceId;
 
   const ArtistItem({
     required this.id,
@@ -91,7 +196,27 @@ class ArtistItem {
     this.alias = const [],
     this.musicSize = 0,
     this.albumSize = 0,
+    this.platform = MusicPlatform.netease,
+    this.sourceId,
   });
+
+  MediaTarget toTarget() => MediaTarget(
+        platform: platform,
+        id: id,
+        sourceId: sourceId,
+        title: name,
+        coverUrl: picUrl,
+      );
+
+  bool get hasIdentity => id != 0 || (sourceId?.isNotEmpty ?? false);
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        if (picUrl != null) 'picUrl': picUrl,
+        'platform': platform.code,
+        if (sourceId != null) 'sourceId': sourceId,
+      };
 
   factory ArtistItem.fromJson(Map<String, dynamic> json) {
     final rawPic = (json['picUrl']?.toString() ?? '').trim();
@@ -112,6 +237,8 @@ class ArtistItem {
       alias: aliasList,
       musicSize: (json['musicSize'] as num?)?.toInt() ?? 0,
       albumSize: (json['albumSize'] as num?)?.toInt() ?? 0,
+      platform: MusicPlatform.fromCode(json['platform']?.toString()),
+      sourceId: json['sourceId']?.toString(),
     );
   }
 }
@@ -136,6 +263,9 @@ class AlbumItem {
   final int publishTimeMs;
   final String description;
   final String company;
+  final MusicPlatform platform;
+  final String? sourceId;
+  final String? publishTimeText;
 
   const AlbumItem({
     required this.id,
@@ -147,24 +277,49 @@ class AlbumItem {
     this.publishTimeMs = 0,
     this.description = '',
     this.company = '',
+    this.platform = MusicPlatform.netease,
+    this.sourceId,
+    this.publishTimeText,
   });
 
+  MediaTarget toTarget() => MediaTarget(
+        platform: platform,
+        id: id,
+        sourceId: sourceId,
+        title: name,
+        coverUrl: picUrl,
+      );
+
+  bool get hasIdentity => id != 0 || (sourceId?.isNotEmpty ?? false);
+
   String get publishYear {
+    if (publishTimeText != null && publishTimeText!.trim().length >= 4) {
+      return publishTimeText!.trim().substring(0, 4);
+    }
     if (publishTimeMs <= 0) return '';
     final dt = DateTime.fromMillisecondsSinceEpoch(publishTimeMs);
     return dt.year > 1900 ? '${dt.year}' : '';
   }
 
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'picUrl': picUrl,
+        'platform': platform.code,
+        if (sourceId != null) 'sourceId': sourceId,
+      };
+
   factory AlbumItem.fromJson(Map<String, dynamic> json) {
+    final plat = MusicPlatform.fromCode(json['platform']?.toString());
     final rawArtists = json['artists'] as List<dynamic>? ?? const [];
     final parsedArtists = rawArtists
         .whereType<Map<String, dynamic>>()
-        .map(ArtistItem.fromJson)
+        .map((a) => ArtistItem.fromJson({'platform': plat.code, ...a}))
         .where((a) => a.name.isNotEmpty)
         .toList();
     final rawSingleArtist = json['artist'];
     if (parsedArtists.isEmpty && rawSingleArtist is Map<String, dynamic>) {
-      final single = ArtistItem.fromJson(rawSingleArtist);
+      final single = ArtistItem.fromJson({'platform': plat.code, ...rawSingleArtist});
       if (single.name.isNotEmpty) {
         parsedArtists.add(single);
       }
@@ -189,6 +344,9 @@ class AlbumItem {
       publishTimeMs: (json['publishTime'] as num?)?.toInt() ?? 0,
       description: desc.isNotEmpty ? desc : brief,
       company: (json['company']?.toString() ?? '').trim(),
+      platform: plat,
+      sourceId: json['sourceId']?.toString(),
+      publishTimeText: json['publishTimeText']?.toString(),
     );
   }
 }
@@ -201,6 +359,13 @@ class SongItem {
   final Duration duration;
   final int fee;
   final String? localPath;
+  final MusicPlatform platform;
+  final String? sourceId;
+  final String? mediaMid;
+  final String? hash;
+  final int songType;
+  final int mixSongId;
+  final int fileId;
 
   const SongItem({
     required this.id,
@@ -210,9 +375,27 @@ class SongItem {
     required this.duration,
     this.fee = 0,
     this.localPath,
+    this.platform = MusicPlatform.netease,
+    this.sourceId,
+    this.mediaMid,
+    this.hash,
+    this.songType = 0,
+    this.mixSongId = 0,
+    this.fileId = 0,
   });
 
   bool get isLocal => localPath != null && localPath!.isNotEmpty;
+
+  String get uniqueKey {
+    if (isLocal) return 'L:$localPath';
+    return '${platform.code}:${hash?.isNotEmpty == true ? hash : (sourceId?.isNotEmpty == true ? sourceId : id)}';
+  }
+
+  bool get hasIdentity =>
+      isLocal ||
+      id != 0 ||
+      (sourceId?.isNotEmpty ?? false) ||
+      (hash?.isNotEmpty ?? false);
 
   String get artistNames =>
       artists.isEmpty ? '未知歌手' : artists.map((a) => a.name).join(' / ');
@@ -221,23 +404,59 @@ class SongItem {
 
   bool get isVipOnly => fee == 1;
 
+  SongItem copyWith({
+    int? id,
+    String? name,
+    List<ArtistItem>? artists,
+    AlbumItem? album,
+    Duration? duration,
+    int? fee,
+    String? localPath,
+    MusicPlatform? platform,
+    String? sourceId,
+    String? mediaMid,
+    String? hash,
+    int? songType,
+    int? mixSongId,
+    int? fileId,
+  }) {
+    return SongItem(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      artists: artists ?? this.artists,
+      album: album ?? this.album,
+      duration: duration ?? this.duration,
+      fee: fee ?? this.fee,
+      localPath: localPath ?? this.localPath,
+      platform: platform ?? this.platform,
+      sourceId: sourceId ?? this.sourceId,
+      mediaMid: mediaMid ?? this.mediaMid,
+      hash: hash ?? this.hash,
+      songType: songType ?? this.songType,
+      mixSongId: mixSongId ?? this.mixSongId,
+      fileId: fileId ?? this.fileId,
+    );
+  }
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
-        'ar': artists
-            .map((a) => {'id': a.id, 'name': a.name, 'picUrl': a.picUrl})
-            .toList(),
-        'al': {
-          'id': album.id,
-          'name': album.name,
-          'picUrl': album.picUrl,
-        },
+        'platform': platform.code,
+        if (sourceId != null) 'sourceId': sourceId,
+        if (mediaMid != null) 'mediaMid': mediaMid,
+        if (hash != null) 'hash': hash,
+        if (songType != 0) 'songType': songType,
+        if (mixSongId != 0) 'mixSongId': mixSongId,
+        if (fileId != 0) 'fileId': fileId,
+        'ar': artists.map((a) => a.toJson()).toList(),
+        'al': album.toJson(),
         'dt': duration.inMilliseconds,
         'fee': fee,
         if (localPath != null) 'localPath': localPath,
       };
 
   factory SongItem.fromJson(Map<String, dynamic> json) {
+    final plat = MusicPlatform.fromCode(json['platform']?.toString());
     final rawArtists = (json['ar'] ?? json['artists']) as List<dynamic>? ?? const [];
     final rawAlbum = (json['al'] ?? json['album']) as Map<String, dynamic>? ?? const {};
     final dtMs = (json['dt'] ?? json['duration'] as num?)?.toInt() ?? 0;
@@ -247,12 +466,19 @@ class SongItem {
       name: json['name']?.toString() ?? '未知歌曲',
       artists: rawArtists
           .whereType<Map<String, dynamic>>()
-          .map(ArtistItem.fromJson)
+          .map((a) => ArtistItem.fromJson({'platform': plat.code, ...a}))
           .toList(),
-      album: AlbumItem.fromJson(rawAlbum),
+      album: AlbumItem.fromJson({'platform': plat.code, ...rawAlbum}),
       duration: Duration(milliseconds: dtMs),
       fee: (json['fee'] as num?)?.toInt() ?? 0,
       localPath: json['localPath']?.toString(),
+      platform: plat,
+      sourceId: json['sourceId']?.toString(),
+      mediaMid: json['mediaMid']?.toString(),
+      hash: json['hash']?.toString(),
+      songType: (json['songType'] as num?)?.toInt() ?? 0,
+      mixSongId: (json['mixSongId'] as num?)?.toInt() ?? 0,
+      fileId: (json['fileId'] as num?)?.toInt() ?? 0,
     );
   }
 }
@@ -268,6 +494,12 @@ class PlaylistItem {
   final int creatorUserId;
   final int specialType;
   final bool isSubscribed;
+  final MusicPlatform platform;
+  final String? sourceId;
+  final int dirId;
+  final int listId;
+  final bool isLikedPlaylist;
+  final bool isChart;
 
   const PlaylistItem({
     required this.id,
@@ -280,7 +512,25 @@ class PlaylistItem {
     this.creatorUserId = 0,
     this.specialType = 0,
     this.isSubscribed = false,
+    this.platform = MusicPlatform.netease,
+    this.sourceId,
+    this.dirId = 0,
+    this.listId = 0,
+    this.isLikedPlaylist = false,
+    this.isChart = false,
   });
+
+  MediaTarget toTarget() => MediaTarget(
+        platform: platform,
+        id: id,
+        sourceId: sourceId,
+        dirId: dirId,
+        listId: listId,
+        title: name,
+        coverUrl: coverImgUrl,
+        isChart: isChart,
+        isLikedPlaylist: isLikedPlaylist,
+      );
 
   factory PlaylistItem.fromJson(Map<String, dynamic> json) {
     final creator = json['creator'] as Map<String, dynamic>?;
@@ -296,6 +546,12 @@ class PlaylistItem {
       creatorUserId: (creator?['userId'] as num?)?.toInt() ?? 0,
       specialType: (json['specialType'] as num?)?.toInt() ?? 0,
       isSubscribed: json['subscribed'] == true,
+      platform: MusicPlatform.fromCode(json['platform']?.toString()),
+      sourceId: json['sourceId']?.toString(),
+      dirId: (json['dirId'] as num?)?.toInt() ?? 0,
+      listId: (json['listId'] as num?)?.toInt() ?? 0,
+      isLikedPlaylist: json['isLikedPlaylist'] == true,
+      isChart: json['isChart'] == true,
     );
   }
 }

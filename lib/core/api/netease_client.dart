@@ -194,6 +194,9 @@ class NeteaseClient {
   late final Dio _dio;
   late final PersistCookieJar _cookieJar;
   Future<void>? _initFuture;
+  bool _loggedIn = false;
+
+  bool get isLoggedIn => _loggedIn;
 
   Future<void> init() {
     return _initFuture ??= _doInit();
@@ -225,6 +228,7 @@ class NeteaseClient {
     final uri = Uri.parse(_baseUrl);
     final existing = await _cookieJar.loadForRequest(uri);
     final names = existing.map((c) => c.name).toSet();
+    _loggedIn = existing.any((c) => c.name == 'MUSIC_U' && c.value.isNotEmpty);
     final toSave = <Cookie>[];
     if (!names.contains('os')) {
       toSave.add(Cookie('os', 'pc')..domain = '.music.163.com');
@@ -314,8 +318,10 @@ class NeteaseClient {
     final res = await _weapiPost('/weapi/nuser/account/get', {});
     final profile = res['profile'];
     if (profile is Map<String, dynamic>) {
+      _loggedIn = true;
       return UserProfile.fromJson(profile);
     }
+    _loggedIn = false;
     return null;
   }
 
@@ -325,6 +331,7 @@ class NeteaseClient {
       await _weapiPost('/weapi/logout', {});
     } catch (_) {}
     await _cookieJar.deleteAll();
+    _loggedIn = false;
     await _ensureBaseCookies();
   }
 

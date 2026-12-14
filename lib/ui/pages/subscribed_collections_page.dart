@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers/auth_provider.dart';
+import '../../providers/library_provider.dart';
 import '../../providers/navigation_provider.dart';
+import '../../providers/settings_provider.dart';
 import '../../theme/apple_music_theme.dart';
 import '../widgets/playlist_card.dart';
 import 'created_playlists_page.dart';
@@ -59,20 +61,91 @@ class SubscribedPlaylistsPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.palette;
     final auth = ref.watch(authProvider);
-    final playlists = auth.subscribedPlaylists;
+    final settings = ref.watch(settingsProvider);
+    final activePlatform = ref.watch(effectivePlatformProvider);
+    final sectionPlatform =
+        ref.watch(navigationProvider.select((n) => n.sectionPlatform));
+
+    if (settings.aggregationMode && sectionPlatform == null) {
+      final loggedInPlatforms = auth.loggedInPlatforms;
+      final totalCount = loggedInPlatforms.fold<int>(
+        0,
+        (sum, pl) => sum + auth.subscribedPlaylistsFor(pl).length,
+      );
+      return CollectionGridPage(
+        title: '我收藏的歌单',
+        subtitle: auth.isLoggedIn
+            ? '$totalCount 个收藏歌单（已按平台分组）'
+            : '登录后按平台查看你收藏的歌单',
+        loggedOutHint: '请先登录至少一个音乐平台账号',
+        emptyHint: '暂无收藏歌单',
+        isLoggedIn: auth.isLoggedIn,
+        loginPlatform: activePlatform,
+        trailingAction: _RefreshActionButton(
+          onRefresh: () => ref.read(authProvider.notifier).refreshPlaylists(),
+          doneToast: '已刷新收藏歌单',
+        ),
+        customBody: PlatformGroupedCollectionBody(
+          loggedInPlatforms: loggedInPlatforms,
+          emptyHint: '暂无收藏歌单',
+          sections: {
+            for (final platform in loggedInPlatforms)
+              platform: (cardWidth) => [
+                    for (final item in auth.subscribedPlaylistsFor(platform))
+                      PlaylistCard(
+                        playlist: item,
+                        width: cardWidth,
+                        onTap: () => ref
+                            .read(navigationProvider.notifier)
+                            .openPlaylistItem(item),
+                      ),
+                  ],
+          },
+        ),
+        cardBuilder: (_) => const [],
+      );
+    }
+
+    final targetPlatform =
+        settings.aggregationMode && sectionPlatform != null
+            ? sectionPlatform
+            : activePlatform;
+    final isLoggedIn = auth.isPlatformLoggedIn(targetPlatform);
+    final playlists = auth.subscribedPlaylistsFor(targetPlatform);
 
     return CollectionGridPage(
       title: '我收藏的歌单',
-      subtitle: auth.isLoggedIn
-          ? '${playlists.length} 个收藏歌单'
-          : '登录后查看你收藏的网易云歌单',
-      loggedOutHint: '请先登录网易云账号查看你收藏的歌单',
+      subtitle: isLoggedIn
+          ? '${targetPlatform.label} · ${playlists.length} 个收藏歌单'
+          : '登录后查看你收藏的${targetPlatform.label}歌单',
+      loggedOutHint: '请先登录${targetPlatform.label}账号查看你收藏的歌单',
       emptyHint: '暂无收藏歌单',
-      isLoggedIn: auth.isLoggedIn,
-      trailingAction: _RefreshActionButton(
-        onRefresh: () => ref.read(authProvider.notifier).refreshPlaylists(),
-        doneToast: '已刷新收藏歌单',
+      isLoggedIn: isLoggedIn,
+      loginPlatform: targetPlatform,
+      trailingAction: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (settings.aggregationMode && auth.loggedInPlatforms.length > 1) ...[
+            OutlinedButton(
+              onPressed: () => ref
+                  .read(navigationProvider.notifier)
+                  .setSectionPlatform(null),
+              style: OutlinedButton.styleFrom(
+                side: BorderSide(color: p.divider),
+                foregroundColor: p.textPrimary,
+              ),
+              child: const Text('查看全部平台'),
+            ),
+            const SizedBox(width: 8),
+          ],
+          _RefreshActionButton(
+            onRefresh: () =>
+                ref.read(authProvider.notifier).refreshPlaylists(targetPlatform),
+            doneToast: '已刷新收藏歌单',
+          ),
+        ],
       ),
       cardBuilder: (cardWidth) => [
         for (final item in playlists)
@@ -81,7 +154,7 @@ class SubscribedPlaylistsPage extends ConsumerWidget {
             width: cardWidth,
             onTap: () => ref
                 .read(navigationProvider.notifier)
-                .openPlaylist(item.id, title: item.name),
+                .openPlaylistItem(item),
           ),
       ],
     );
@@ -93,21 +166,93 @@ class SubscribedAlbumsPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.palette;
     final auth = ref.watch(authProvider);
-    final albums = auth.subscribedAlbums;
+    final settings = ref.watch(settingsProvider);
+    final activePlatform = ref.watch(effectivePlatformProvider);
+    final sectionPlatform =
+        ref.watch(navigationProvider.select((n) => n.sectionPlatform));
+
+    if (settings.aggregationMode && sectionPlatform == null) {
+      final loggedInPlatforms = auth.loggedInPlatforms;
+      final totalCount = loggedInPlatforms.fold<int>(
+        0,
+        (sum, pl) => sum + auth.subscribedAlbumsFor(pl).length,
+      );
+      return CollectionGridPage(
+        title: '我收藏的专辑',
+        subtitle: auth.isLoggedIn
+            ? '$totalCount 张收藏专辑（已按平台分组）'
+            : '登录后按平台查看你收藏的专辑',
+        loggedOutHint: '请先登录至少一个音乐平台账号',
+        emptyHint: '暂无收藏专辑',
+        isLoggedIn: auth.isLoggedIn,
+        loginPlatform: activePlatform,
+        trailingAction: _RefreshActionButton(
+          onRefresh: () =>
+              ref.read(authProvider.notifier).refreshSubscribedAlbums(),
+          doneToast: '已刷新收藏专辑',
+        ),
+        customBody: PlatformGroupedCollectionBody(
+          loggedInPlatforms: loggedInPlatforms,
+          emptyHint: '暂无收藏专辑',
+          sections: {
+            for (final platform in loggedInPlatforms)
+              platform: (cardWidth) => [
+                    for (final album in auth.subscribedAlbumsFor(platform))
+                      AlbumCard(
+                        album: album,
+                        width: cardWidth,
+                        onTap: () => ref
+                            .read(navigationProvider.notifier)
+                            .openAlbumItem(album),
+                      ),
+                  ],
+          },
+        ),
+        cardBuilder: (_) => const [],
+      );
+    }
+
+    final targetPlatform =
+        settings.aggregationMode && sectionPlatform != null
+            ? sectionPlatform
+            : activePlatform;
+    final isLoggedIn = auth.isPlatformLoggedIn(targetPlatform);
+    final albums = auth.subscribedAlbumsFor(targetPlatform);
 
     return CollectionGridPage(
       title: '我收藏的专辑',
-      subtitle: auth.isLoggedIn
-          ? '${albums.length} 张收藏专辑'
-          : '登录后查看你收藏的网易云专辑',
-      loggedOutHint: '请先登录网易云账号查看你收藏的专辑',
+      subtitle: isLoggedIn
+          ? '${targetPlatform.label} · ${albums.length} 张收藏专辑'
+          : '登录后查看你收藏的${targetPlatform.label}专辑',
+      loggedOutHint: '请先登录${targetPlatform.label}账号查看你收藏的专辑',
       emptyHint: '暂无收藏专辑',
-      isLoggedIn: auth.isLoggedIn,
-      trailingAction: _RefreshActionButton(
-        onRefresh: () =>
-            ref.read(authProvider.notifier).refreshSubscribedAlbums(),
-        doneToast: '已刷新收藏专辑',
+      isLoggedIn: isLoggedIn,
+      loginPlatform: targetPlatform,
+      trailingAction: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (settings.aggregationMode && auth.loggedInPlatforms.length > 1) ...[
+            OutlinedButton(
+              onPressed: () => ref
+                  .read(navigationProvider.notifier)
+                  .setSectionPlatform(null),
+              style: OutlinedButton.styleFrom(
+                side: BorderSide(color: p.divider),
+                foregroundColor: p.textPrimary,
+              ),
+              child: const Text('查看全部平台'),
+            ),
+            const SizedBox(width: 8),
+          ],
+          _RefreshActionButton(
+            onRefresh: () => ref
+                .read(authProvider.notifier)
+                .refreshSubscribedAlbums(targetPlatform),
+            doneToast: '已刷新收藏专辑',
+          ),
+        ],
       ),
       cardBuilder: (cardWidth) => [
         for (final album in albums)
@@ -116,7 +261,7 @@ class SubscribedAlbumsPage extends ConsumerWidget {
             width: cardWidth,
             onTap: () => ref
                 .read(navigationProvider.notifier)
-                .openAlbum(album.id, title: album.name),
+                .openAlbumItem(album),
           ),
       ],
     );

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../models/music_models.dart';
 import '../../theme/apple_music_theme.dart';
 import 'album_art.dart';
+import 'platform_badge.dart';
 
 class MediaCoverCard extends StatefulWidget {
   final String title;
@@ -11,6 +12,7 @@ class MediaCoverCard extends StatefulWidget {
   final String coverUrl;
   final VoidCallback onTap;
   final double width;
+  final MusicPlatform? platform;
 
   const MediaCoverCard({
     super.key,
@@ -19,6 +21,7 @@ class MediaCoverCard extends StatefulWidget {
     required this.onTap,
     this.subtitle = '',
     this.width = 176,
+    this.platform,
   });
 
   @override
@@ -56,6 +59,16 @@ class _MediaCoverCardState extends State<MediaCoverCard> {
                       withShadow: true,
                     ),
                   ),
+                  if (widget.platform != null)
+                    Positioned(
+                      left: isCompact ? 6 : 8,
+                      top: isCompact ? 6 : 8,
+                      child: PlatformBadge(
+                        platform: widget.platform!,
+                        compact: isCompact,
+                        solid: true,
+                      ),
+                    ),
                   if (_hovered && !isCompact)
                     Positioned(
                       right: 10,
@@ -127,6 +140,7 @@ class PlaylistCard extends StatelessWidget {
       subtitle: playlist.creatorName,
       coverUrl: playlist.coverImgUrl,
       width: width,
+      platform: playlist.platform,
       onTap: onTap,
     );
   }
@@ -154,6 +168,7 @@ class AlbumCard extends StatelessWidget {
       subtitle: subtitle,
       coverUrl: album.picUrl,
       width: width,
+      platform: album.platform,
       onTap: onTap,
     );
   }

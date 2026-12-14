@@ -37,6 +37,55 @@ class NeteaseNetworkImage extends ImageProvider<NeteaseNetworkImage> {
     return client;
   }
 
+  static Map<String, String> headersForUrl(String url) {
+    final uri = Uri.tryParse(url);
+    final host = uri?.host.toLowerCase() ?? '';
+    final ua =
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+        '(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
+    if (host.contains('qq.com') || host.contains('gtimg.cn')) {
+      return {'User-Agent': ua, 'Referer': 'https://y.qq.com/'};
+    }
+    if (host.contains('kugou.com') || host.contains('kgimg.com')) {
+      return {'User-Agent': ua};
+    }
+    return {'User-Agent': ua, 'Referer': 'https://music.163.com/'};
+  }
+
+  /// Resolves clean image URL and optional fallback URL across NetEase/QQ/Kugou.
+  static ({String primary, String? fallback}) resolveArtworkUrl(
+    String rawUrl, {
+    int targetPx = 300,
+  }) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return (primary: '', fallback: null);
+    final uri = Uri.tryParse(trimmed);
+    final host = uri?.host.toLowerCase() ?? '';
+
+    if (host.contains('kugou.com') || host.contains('kgimg.com')) {
+      final sized = trimmed.replaceAll('{size}', '$targetPx');
+      if (sized.startsWith('http://') || sized.startsWith('https://')) {
+        return (primary: sized, fallback: null);
+      }
+      return (primary: '', fallback: null);
+    }
+
+    final httpsUrl = trimmed.replaceFirst('http://', 'https://');
+    if (!httpsUrl.startsWith('https://')) return (primary: '', fallback: null);
+
+    if (host.contains('126.net') &&
+        !httpsUrl.contains('param=') &&
+        !httpsUrl.contains('imageView=')) {
+      final sep = httpsUrl.contains('?') ? '&' : '?';
+      return (
+        primary: '$httpsUrl${sep}param=${targetPx}y$targetPx',
+        fallback: httpsUrl,
+      );
+    }
+
+    return (primary: httpsUrl, fallback: null);
+  }
+
   /// Downloads image bytes using clean `HttpHeaders.set` headers, falling back
   /// once to [fallbackUrl] if [url] fails with a non-200 status.
   static Future<Uint8List> fetchImageBytes(
@@ -46,7 +95,7 @@ class NeteaseNetworkImage extends ImageProvider<NeteaseNetworkImage> {
     void Function(int cumulative, int? total)? onProgress,
   }) async {
     final client = _resolveHttpClient();
-    final effectiveHeaders = headers ?? defaultHeaders;
+    final effectiveHeaders = headers ?? headersForUrl(url);
 
     Future<(int statusCode, Uint8List bytes, Uri uri)> attempt(
       String rawUrl,
@@ -97,8 +146,8 @@ class NeteaseNetworkImage extends ImageProvider<NeteaseNetworkImage> {
     this.url, {
     this.fallbackUrl,
     this.scale = 1.0,
-    this.headers = defaultHeaders,
-  });
+    Map<String, String>? headers,
+  }) : headers = headers ?? const {};
 
   @override
   Future<NeteaseNetworkImage> obtainKey(ImageConfiguration configuration) {
@@ -133,7 +182,7 @@ class NeteaseNetworkImage extends ImageProvider<NeteaseNetworkImage> {
       final bytes = await fetchImageBytes(
         key.url,
         fallbackUrl: key.fallbackUrl,
-        headers: key.headers,
+        headers: key.headers.isEmpty ? null : key.headers,
         onProgress: (cumulative, total) {
           chunkEvents.add(
             ImageChunkEvent(
@@ -209,23 +258,17 @@ class AlbumArt extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final cleanUrl = url.trim().replaceFirst('http://', 'https://');
-    final isHttp = cleanUrl.startsWith('https://');
     final px = (size * 2).toInt().clamp(80, 800);
-    final sizedUrl = !isHttp
-        ? ''
-        : (cleanUrl.contains('param=') || cleanUrl.contains('imageView=')
-            ? cleanUrl
-            : '$cleanUrl${cleanUrl.contains('?') ? '&' : '?'}param=${px}y$px');
+    final resolved = NeteaseNetworkImage.resolveArtworkUrl(url, targetPx: px);
 
     final child = ClipRRect(
       borderRadius: BorderRadius.circular(borderRadius),
-      child: sizedUrl.isEmpty
+      child: resolved.primary.isEmpty
           ? _placeholder(p)
           : Image(
               image: NeteaseNetworkImage(
-                sizedUrl,
-                fallbackUrl: cleanUrl != sizedUrl ? cleanUrl : null,
+                resolved.primary,
+                fallbackUrl: resolved.fallback,
               ),
               width: size,
               height: size,

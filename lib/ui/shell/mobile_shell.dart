@@ -145,9 +145,10 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     final nav = ref.read(navigationProvider.notifier);
     nav.goToSection(AppSection.libraryHome);
     final auth = ref.read(authProvider);
-    final fav = auth.favoritePlaylist;
+    final activePlatform = ref.read(effectivePlatformProvider);
+    final fav = auth.favoritePlaylistFor(activePlatform) ?? auth.favoritePlaylist;
     if (fav != null) {
-      nav.openPlaylist(fav.id, title: fav.name);
+      nav.openPlaylistItem(fav);
       return;
     }
     if (auth.isLoading) {
@@ -157,7 +158,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     showAppToast(context, '请先登录查看「我喜欢的音乐」');
     showDialog<bool>(
       context: context,
-      builder: (_) => const LoginDialog(),
+      builder: (_) => LoginDialog(initialPlatform: activePlatform),
     );
   }
 
@@ -174,14 +175,15 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       AppSection.localMusic => const LocalMusicPage(),
       AppSection.cloudDrive => const CloudDrivePage(),
       AppSection.settings => const SettingsPage(),
-      AppSection.favorites || AppSection.playlist => nav.selectedPlaylistId != null
-          ? PlaylistDetailPage(playlistId: nav.selectedPlaylistId!)
+      AppSection.favorites || AppSection.playlist =>
+        nav.selectedPlaylistTarget != null
+            ? PlaylistDetailPage(target: nav.selectedPlaylistTarget!)
+            : const MobileLibraryHomePage(),
+      AppSection.album => nav.selectedAlbumTarget != null
+          ? AlbumDetailPage(target: nav.selectedAlbumTarget!)
           : const MobileLibraryHomePage(),
-      AppSection.album => nav.selectedAlbumId != null
-          ? AlbumDetailPage(albumId: nav.selectedAlbumId!)
-          : const MobileLibraryHomePage(),
-      AppSection.artist => nav.selectedArtistId != null
-          ? ArtistDetailPage(artistId: nav.selectedArtistId!)
+      AppSection.artist => nav.selectedArtistTarget != null
+          ? ArtistDetailPage(target: nav.selectedArtistTarget!)
           : const MobileLibraryHomePage(),
     };
   }

@@ -7,6 +7,7 @@ import '../../providers/navigation_provider.dart';
 import '../../theme/apple_music_theme.dart';
 import 'album_art.dart';
 import 'artist_links.dart';
+import 'platform_badge.dart';
 
 class SongRow extends ConsumerStatefulWidget {
   final int index;
@@ -194,12 +195,12 @@ class _SongRowState extends ConsumerState<SongRow> {
                             ? null
                             : (artist) => ref
                                 .read(navigationProvider.notifier)
-                                .openArtist(artist.id, title: artist.name),
+                                .openArtistItem(artist),
                         onAlbumTap: widget.song.isLocal
                             ? null
                             : (album) => ref
                                 .read(navigationProvider.notifier)
-                                .openAlbum(album.id, title: album.name),
+                                .openAlbumItem(album),
                       ),
                     ],
                   ),
@@ -210,7 +211,7 @@ class _SongRowState extends ConsumerState<SongRow> {
                     flex: 4,
                     child: Align(
                       alignment: Alignment.centerLeft,
-                      child: widget.song.album.id > 0 && !widget.song.isLocal
+                      child: widget.song.album.hasIdentity && !widget.song.isLocal
                           ? MouseRegion(
                               cursor: SystemMouseCursors.click,
                               onEnter: (_) =>
@@ -220,10 +221,7 @@ class _SongRowState extends ConsumerState<SongRow> {
                               child: GestureDetector(
                                 onTap: () => ref
                                     .read(navigationProvider.notifier)
-                                    .openAlbum(
-                                      widget.song.album.id,
-                                      title: widget.song.album.name,
-                                    ),
+                                    .openAlbumItem(widget.song.album),
                                 child: Text(
                                   widget.song.album.name,
                                   maxLines: 1,
@@ -252,7 +250,14 @@ class _SongRowState extends ConsumerState<SongRow> {
                     ),
                   ),
                 ],
-                SizedBox(width: isCompact ? 4 : 12),
+                SizedBox(width: isCompact ? 6 : 12),
+                if (!widget.song.isLocal) ...[
+                  PlatformBadge(
+                    platform: widget.song.platform,
+                    compact: isCompact,
+                  ),
+                  SizedBox(width: isCompact ? 2 : 6),
+                ],
                 if (widget.onToggleLike != null)
                   IconButton(
                     onPressed: widget.onToggleLike,

@@ -6,7 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../core/api/netease_client.dart';
+import '../core/api/music_platform_service.dart';
 import '../core/audio/local_tag_parser.dart';
 import '../core/system/android_system_service.dart';
 import '../core/system/app_paths.dart';
@@ -78,8 +78,15 @@ class LocalMusicState {
     this.isScanning = false,
   });
 
-  bool isDownloaded(int songId) =>
-      downloadedTracks.any((d) => d.song.id == songId);
+  bool isDownloaded(int songId, {String? uniqueKey}) {
+    if (uniqueKey != null && uniqueKey.isNotEmpty) {
+      return downloadedTracks.any((d) => d.song.uniqueKey == uniqueKey);
+    }
+    return downloadedTracks.any((d) => d.song.id == songId);
+  }
+
+  bool isSongDownloaded(SongItem song) =>
+      downloadedTracks.any((d) => d.song.uniqueKey == song.uniqueKey);
 
   List<SongItem> get allPlayableLocalSongs => [
         ...downloadedTracks.map((d) => d.song),
@@ -112,7 +119,6 @@ class LocalMusicNotifier extends Notifier<LocalMusicState> {
       receiveTimeout: const Duration(minutes: 3),
     ),
   );
-  final _client = NeteaseClient.instance;
 
   @override
   LocalMusicState build() {
@@ -375,7 +381,14 @@ class LocalMusicNotifier extends Notifier<LocalMusicState> {
     return cleaned.isEmpty ? 'track' : cleaned;
   }
 
-  String? getDownloadedFilePath(int songId) {
+  String? getDownloadedFilePath(int songId, {String? uniqueKey}) {
+    if (uniqueKey != null) {
+      for (final d in state.downloadedTracks) {
+        if (d.song.uniqueKey == uniqueKey && File(d.filePath).existsSync()) {
+          return d.filePath;
+        }
+      }
+    }
     for (final d in state.downloadedTracks) {
       if (d.song.id == songId && File(d.filePath).existsSync()) {
         return d.filePath;
@@ -411,8 +424,8 @@ class LocalMusicNotifier extends Notifier<LocalMusicState> {
     );
 
     try {
-      final info = await _client.getSongUrlInfo(
-        song.id,
+      final info = await MusicPlatformService.instance.getSongUrlInfo(
+        song,
         quality: targetQuality,
       );
       if (info == null) {
@@ -426,7 +439,7 @@ class LocalMusicNotifier extends Notifier<LocalMusicState> {
           ? 'flac'
           : (info.type.toLowerCase().contains('m4a') ? 'm4a' : 'mp3');
       final baseName =
-          '${_sanitizeFilename(song.name)} - ${_sanitizeFilename(song.artistNames)} [${info.level}]';
+          '${_sanitizeFilename(song.name)} - ${_sanitizeFilename(song.artistNames)} [${song.platform.code}·${info.level}]';
       final destPath = AppPaths.join(dlDir.path, '$baseName.$ext');
       final partPath = '$destPath.part';
 
@@ -434,10 +447,12 @@ class LocalMusicNotifier extends Notifier<LocalMusicState> {
         info.url,
         partPath,
         options: Options(
-          headers: const {
+          headers: <String, String>{
             'User-Agent':
                 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-            'Referer': 'https://music.163.com/',
+            if (song.platform == MusicPlatform.netease)
+              'Referer': 'https://music.163.com/',
+            ...info.headers,
           },
         ),
         onReceiveProgress: (received, total) {
@@ -459,15 +474,7 @@ class LocalMusicNotifier extends Notifier<LocalMusicState> {
       await partFile.rename(destPath);
       final size = await File(destPath).length();
 
-      final savedSong = SongItem(
-        id: song.id,
-        name: song.name,
-        artists: song.artists,
-        album: song.album,
-        duration: song.duration,
-        fee: song.fee,
-        localPath: destPath,
-      );
+      final savedSong = song.copyWith(localPath: destPath);
       final entry = DownloadedTrack(
         song: savedSong,
         filePath: destPath,
@@ -476,8 +483,9 @@ class LocalMusicNotifier extends Notifier<LocalMusicState> {
         downloadedAt: DateTime.now(),
       );
 
-      final nextDownloaded =
-          state.downloadedTracks.where((d) => d.song.id != song.id).toList();
+      final nextDownloaded = state.downloadedTracks
+          .where((d) => d.song.uniqueKey != song.uniqueKey)
+          .toList();
       nextDownloaded.insert(0, entry);
       state = state.copyWith(downloadedTracks: nextDownloaded);
       await _persistDownloads();

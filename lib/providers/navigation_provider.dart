@@ -1,5 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../models/music_models.dart';
+
 enum AppSection {
   listenNow,
   browse,
@@ -22,12 +24,10 @@ enum NavTransition { tab, push, pop }
 
 class NavigationState {
   final AppSection section;
-  final int? selectedPlaylistId;
-  final String? selectedPlaylistTitle;
-  final int? selectedAlbumId;
-  final String? selectedAlbumTitle;
-  final int? selectedArtistId;
-  final String? selectedArtistTitle;
+  final MusicPlatform? sectionPlatform;
+  final MediaTarget? selectedPlaylistTarget;
+  final MediaTarget? selectedAlbumTarget;
+  final MediaTarget? selectedArtistTarget;
   final String searchQuery;
   final bool showLyricsOverlay;
   final bool showQueueDrawer;
@@ -38,12 +38,10 @@ class NavigationState {
 
   const NavigationState({
     this.section = AppSection.listenNow,
-    this.selectedPlaylistId,
-    this.selectedPlaylistTitle,
-    this.selectedAlbumId,
-    this.selectedAlbumTitle,
-    this.selectedArtistId,
-    this.selectedArtistTitle,
+    this.sectionPlatform,
+    this.selectedPlaylistTarget,
+    this.selectedAlbumTarget,
+    this.selectedArtistTarget,
     this.searchQuery = '',
     this.showLyricsOverlay = false,
     this.showQueueDrawer = false,
@@ -53,23 +51,35 @@ class NavigationState {
     this.searchFocusRequested = false,
   });
 
+  int? get selectedPlaylistId => selectedPlaylistTarget?.id;
+  String? get selectedPlaylistTitle => selectedPlaylistTarget?.title;
+  int? get selectedAlbumId => selectedAlbumTarget?.id;
+  String? get selectedAlbumTitle => selectedAlbumTarget?.title;
+  int? get selectedArtistId => selectedArtistTarget?.id;
+  String? get selectedArtistTitle => selectedArtistTarget?.title;
+
   String get contentKey => switch (section) {
         AppSection.favorites ||
         AppSection.playlist =>
-          '${section.name}-${selectedPlaylistId ?? 'none'}',
-        AppSection.album => '${section.name}-${selectedAlbumId ?? 'none'}',
-        AppSection.artist => '${section.name}-${selectedArtistId ?? 'none'}',
+          '${section.name}-${selectedPlaylistTarget?.stableKey ?? 'none'}',
+        AppSection.album =>
+          '${section.name}-${selectedAlbumTarget?.stableKey ?? 'none'}',
+        AppSection.artist =>
+          '${section.name}-${selectedArtistTarget?.stableKey ?? 'none'}',
+        AppSection.createdPlaylists ||
+        AppSection.subscribedPlaylists ||
+        AppSection.subscribedAlbums =>
+          '${section.name}-${sectionPlatform?.code ?? 'all'}',
         _ => section.name,
       };
 
   NavigationState copyWith({
     AppSection? section,
-    int? selectedPlaylistId,
-    String? selectedPlaylistTitle,
-    int? selectedAlbumId,
-    String? selectedAlbumTitle,
-    int? selectedArtistId,
-    String? selectedArtistTitle,
+    MusicPlatform? sectionPlatform,
+    bool clearSectionPlatform = false,
+    MediaTarget? selectedPlaylistTarget,
+    MediaTarget? selectedAlbumTarget,
+    MediaTarget? selectedArtistTarget,
     String? searchQuery,
     bool? showLyricsOverlay,
     bool? showQueueDrawer,
@@ -80,13 +90,13 @@ class NavigationState {
   }) {
     return NavigationState(
       section: section ?? this.section,
-      selectedPlaylistId: selectedPlaylistId ?? this.selectedPlaylistId,
-      selectedPlaylistTitle:
-          selectedPlaylistTitle ?? this.selectedPlaylistTitle,
-      selectedAlbumId: selectedAlbumId ?? this.selectedAlbumId,
-      selectedAlbumTitle: selectedAlbumTitle ?? this.selectedAlbumTitle,
-      selectedArtistId: selectedArtistId ?? this.selectedArtistId,
-      selectedArtistTitle: selectedArtistTitle ?? this.selectedArtistTitle,
+      sectionPlatform: clearSectionPlatform
+          ? null
+          : (sectionPlatform ?? this.sectionPlatform),
+      selectedPlaylistTarget:
+          selectedPlaylistTarget ?? this.selectedPlaylistTarget,
+      selectedAlbumTarget: selectedAlbumTarget ?? this.selectedAlbumTarget,
+      selectedArtistTarget: selectedArtistTarget ?? this.selectedArtistTarget,
       searchQuery: searchQuery ?? this.searchQuery,
       showLyricsOverlay: showLyricsOverlay ?? this.showLyricsOverlay,
       showQueueDrawer: showQueueDrawer ?? this.showQueueDrawer,
@@ -111,10 +121,12 @@ class NavigationNotifier extends Notifier<NavigationState> {
     }
   }
 
-  void goToSection(AppSection section) {
+  void goToSection(AppSection section, {MusicPlatform? platform}) {
     _history.clear();
     state = state.copyWith(
       section: section,
+      sectionPlatform: platform,
+      clearSectionPlatform: platform == null,
       showLyricsOverlay: false,
       canGoBack: false,
       transition: NavTransition.tab,
@@ -122,11 +134,13 @@ class NavigationNotifier extends Notifier<NavigationState> {
     );
   }
 
-  void pushSection(AppSection section) {
-    if (state.section == section) return;
+  void pushSection(AppSection section, {MusicPlatform? platform}) {
+    if (state.section == section && state.sectionPlatform == platform) return;
     _pushHistory();
     state = state.copyWith(
       section: section,
+      sectionPlatform: platform,
+      clearSectionPlatform: platform == null,
       showLyricsOverlay: false,
       canGoBack: true,
       transition: NavTransition.push,
@@ -134,12 +148,18 @@ class NavigationNotifier extends Notifier<NavigationState> {
     );
   }
 
-  void openPlaylist(int id, {String? title}) {
+  void setSectionPlatform(MusicPlatform? platform) {
+    state = state.copyWith(
+      sectionPlatform: platform,
+      clearSectionPlatform: platform == null,
+    );
+  }
+
+  void openPlaylistTarget(MediaTarget target) {
     _pushHistory();
     state = state.copyWith(
       section: AppSection.playlist,
-      selectedPlaylistId: id,
-      selectedPlaylistTitle: title,
+      selectedPlaylistTarget: target,
       showLyricsOverlay: false,
       canGoBack: true,
       transition: NavTransition.push,
@@ -147,12 +167,38 @@ class NavigationNotifier extends Notifier<NavigationState> {
     );
   }
 
-  void openAlbum(int id, {String? title}) {
+  void openPlaylistItem(PlaylistItem playlist) =>
+      openPlaylistTarget(playlist.toTarget());
+
+  void openPlaylist(
+    int id, {
+    String? title,
+    MusicPlatform platform = MusicPlatform.netease,
+    String? sourceId,
+    int dirId = 0,
+    int listId = 0,
+    bool isChart = false,
+    bool isLikedPlaylist = false,
+  }) {
+    openPlaylistTarget(
+      MediaTarget(
+        platform: platform,
+        id: id,
+        sourceId: sourceId,
+        dirId: dirId,
+        listId: listId,
+        title: title,
+        isChart: isChart,
+        isLikedPlaylist: isLikedPlaylist,
+      ),
+    );
+  }
+
+  void openAlbumTarget(MediaTarget target) {
     _pushHistory();
     state = state.copyWith(
       section: AppSection.album,
-      selectedAlbumId: id,
-      selectedAlbumTitle: title,
+      selectedAlbumTarget: target,
       showLyricsOverlay: false,
       canGoBack: true,
       transition: NavTransition.push,
@@ -160,16 +206,51 @@ class NavigationNotifier extends Notifier<NavigationState> {
     );
   }
 
-  void openArtist(int id, {String? title}) {
+  void openAlbumItem(AlbumItem album) => openAlbumTarget(album.toTarget());
+
+  void openAlbum(
+    int id, {
+    String? title,
+    MusicPlatform platform = MusicPlatform.netease,
+    String? sourceId,
+  }) {
+    openAlbumTarget(
+      MediaTarget(
+        platform: platform,
+        id: id,
+        sourceId: sourceId,
+        title: title,
+      ),
+    );
+  }
+
+  void openArtistTarget(MediaTarget target) {
     _pushHistory();
     state = state.copyWith(
       section: AppSection.artist,
-      selectedArtistId: id,
-      selectedArtistTitle: title,
+      selectedArtistTarget: target,
       showLyricsOverlay: false,
       canGoBack: true,
       transition: NavTransition.push,
       searchFocusRequested: false,
+    );
+  }
+
+  void openArtistItem(ArtistItem artist) => openArtistTarget(artist.toTarget());
+
+  void openArtist(
+    int id, {
+    String? title,
+    MusicPlatform platform = MusicPlatform.netease,
+    String? sourceId,
+  }) {
+    openArtistTarget(
+      MediaTarget(
+        platform: platform,
+        id: id,
+        sourceId: sourceId,
+        title: title,
+      ),
     );
   }
 

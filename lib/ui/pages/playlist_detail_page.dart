@@ -11,23 +11,29 @@ import '../../providers/player_provider.dart';
 import '../../theme/apple_music_theme.dart';
 import '../widgets/album_art.dart';
 import '../widgets/artist_links.dart';
+import '../widgets/platform_badge.dart';
 import '../widgets/song_context_menu.dart';
 import '../widgets/song_row.dart';
 
 class PlaylistDetailPage extends ConsumerWidget {
-  final int playlistId;
+  final MediaTarget target;
 
-  const PlaylistDetailPage({super.key, required this.playlistId});
+  const PlaylistDetailPage({super.key, required this.target});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.palette;
-    final asyncDetail = ref.watch(playlistDetailProvider(playlistId));
+    final asyncDetail = ref.watch(playlistDetailProvider(target));
     final authState = ref.watch(authProvider);
-    final canRemoveFromPlaylist = authState.createdPlaylists.any(
-          (item) => item.id == playlistId,
-        ) &&
-        authState.favoritePlaylist?.id != playlistId;
+    final favoriteTarget =
+        authState.favoritePlaylistFor(target.platform)?.toTarget();
+    PlaylistItem? removablePlaylist;
+    for (final item in authState.createdPlaylistsFor(target.platform)) {
+      if (item.toTarget() == target && item.toTarget() != favoriteTarget) {
+        removablePlaylist = item;
+        break;
+      }
+    }
 
     return asyncDetail.when(
       loading: () => const Center(child: CupertinoActivityIndicator(radius: 14)),
@@ -41,6 +47,7 @@ class PlaylistDetailPage extends ConsumerWidget {
         final pl = detail.playlist;
         final tracks = detail.tracks;
         return _TrackCollectionDetailView(
+          platform: pl.platform,
           title: pl.name,
           coverUrl: pl.coverImgUrl.isNotEmpty
               ? pl.coverImgUrl
@@ -52,7 +59,7 @@ class PlaylistDetailPage extends ConsumerWidget {
           description: pl.description,
           descriptionLabel: '歌单简介',
           tracks: tracks,
-          removablePlaylistId: canRemoveFromPlaylist ? playlistId : null,
+          removablePlaylist: removablePlaylist,
         );
       },
     );
@@ -60,14 +67,14 @@ class PlaylistDetailPage extends ConsumerWidget {
 }
 
 class AlbumDetailPage extends ConsumerWidget {
-  final int albumId;
+  final MediaTarget target;
 
-  const AlbumDetailPage({super.key, required this.albumId});
+  const AlbumDetailPage({super.key, required this.target});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.palette;
-    final asyncDetail = ref.watch(albumDetailProvider(albumId));
+    final asyncDetail = ref.watch(albumDetailProvider(target));
 
     return asyncDetail.when(
       loading: () => const Center(child: CupertinoActivityIndicator(radius: 14)),
@@ -81,6 +88,7 @@ class AlbumDetailPage extends ConsumerWidget {
         final album = detail.album;
         final tracks = detail.tracks;
         return _TrackCollectionDetailView(
+          platform: album.platform,
           title: album.name,
           coverUrl: album.picUrl.isNotEmpty
               ? album.picUrl
@@ -102,6 +110,7 @@ class AlbumDetailPage extends ConsumerWidget {
 }
 
 class _TrackCollectionDetailView extends ConsumerWidget {
+  final MusicPlatform platform;
   final String title;
   final String coverUrl;
   final String metaLine;
@@ -110,9 +119,10 @@ class _TrackCollectionDetailView extends ConsumerWidget {
   final String description;
   final String descriptionLabel;
   final List<SongItem> tracks;
-  final int? removablePlaylistId;
+  final PlaylistItem? removablePlaylist;
 
   const _TrackCollectionDetailView({
+    required this.platform,
     required this.title,
     required this.coverUrl,
     required this.metaLine,
@@ -121,7 +131,7 @@ class _TrackCollectionDetailView extends ConsumerWidget {
     required this.description,
     this.descriptionLabel = '简介',
     required this.tracks,
-    this.removablePlaylistId,
+    this.removablePlaylist,
   });
 
   Widget _buildMetaHeader(
@@ -160,7 +170,7 @@ class _TrackCollectionDetailView extends ConsumerWidget {
           ),
           onArtistTap: (artist) => ref
               .read(navigationProvider.notifier)
-              .openArtist(artist.id, title: artist.name),
+              .openArtistItem(artist),
         ),
         if (metaLine.isNotEmpty) ...[
           const SizedBox(height: 3),
@@ -278,7 +288,8 @@ class _TrackCollectionDetailView extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.palette;
-    final currentSongId = ref.watch(playerProvider.select((s) => s.currentSong?.id));
+    final currentSongKey =
+        ref.watch(playerProvider.select((s) => s.currentSong?.uniqueKey));
     final authState = ref.watch(authProvider);
     final navState = ref.watch(navigationProvider);
     final localMusic = ref.watch(localMusicProvider);
@@ -331,7 +342,9 @@ class _TrackCollectionDetailView extends ConsumerWidget {
                         borderRadius: 14,
                         withShadow: true,
                       ),
-                      const SizedBox(height: 18),
+                      const SizedBox(height: 16),
+                      PlatformLabelChip(platform: platform, compact: true),
+                      const SizedBox(height: 8),
                       Text(
                         title,
                         maxLines: 2,
@@ -433,6 +446,8 @@ class _TrackCollectionDetailView extends ConsumerWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
+                            PlatformLabelChip(platform: platform),
+                            const SizedBox(height: 8),
                             Text(
                               title,
                               maxLines: 2,
@@ -595,22 +610,27 @@ class _TrackCollectionDetailView extends ConsumerWidget {
             itemCount: tracks.length,
             itemBuilder: (context, index) {
               final song = tracks[index];
-              final isCurrent = currentSongId == song.id;
-              final isLiked = authState.likedSongIds.contains(song.id);
+              final isCurrent = currentSongKey == song.uniqueKey;
+              final isLiked = authState.isSongLiked(song);
               return SongRow(
                 index: index,
                 song: song,
                 isPlaying: isCurrent,
                 isLiked: isLiked,
-                badgeText: localMusic.isDownloaded(song.id) ? '已下载' : null,
+                badgeText: localMusic.isDownloaded(
+                  song.id,
+                  uniqueKey: song.uniqueKey,
+                )
+                    ? '已下载'
+                    : null,
                 onTap: () => ref
                     .read(playerProvider.notifier)
                     .playQueue(tracks, initialIndex: index),
-                onToggleLike: authState.isLoggedIn
+                onToggleLike: authState.isPlatformLoggedIn(song.platform)
                     ? () async {
                         final res = await ref
                             .read(authProvider.notifier)
-                            .toggleLike(song.id);
+                            .toggleLikeSong(song);
                         if (context.mounted) {
                           showAppToast(context, res.message);
                         }
@@ -621,14 +641,14 @@ class _TrackCollectionDetailView extends ConsumerWidget {
                   ref: ref,
                   globalPosition: details.globalPosition,
                   song: song,
-                  removablePlaylistId: removablePlaylistId,
+                  removablePlaylist: removablePlaylist,
                 ),
                 onMorePressed: (pos) => showSongContextMenu(
                   context: context,
                   ref: ref,
                   globalPosition: pos,
                   song: song,
-                  removablePlaylistId: removablePlaylistId,
+                  removablePlaylist: removablePlaylist,
                 ),
               );
             },
