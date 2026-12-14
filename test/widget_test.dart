@@ -10,8 +10,10 @@ import 'package:lumen_music/core/api/music_platform_service.dart';
 import 'package:lumen_music/core/api/netease_client.dart';
 import 'package:lumen_music/core/api/qq_music_client.dart';
 import 'package:lumen_music/core/audio/local_tag_parser.dart';
+import 'package:lumen_music/core/audio/windows_mpv_player.dart';
 import 'package:lumen_music/core/crypto/kugou_crypto.dart';
 import 'package:lumen_music/core/crypto/qq_sign.dart';
+import 'package:lumen_music/core/system/app_paths.dart';
 import 'package:lumen_music/models/music_models.dart';
 import 'package:lumen_music/models/settings_models.dart';
 import 'package:lumen_music/providers/auth_provider.dart';
@@ -25,6 +27,7 @@ import 'package:lumen_music/ui/pages/login_dialog.dart';
 import 'package:lumen_music/ui/pages/lyrics_overlay.dart';
 import 'package:lumen_music/ui/pages/mobile_library_home_page.dart';
 import 'package:lumen_music/ui/pages/playlist_detail_page.dart';
+import 'package:lumen_music/ui/pages/search_page.dart';
 import 'package:lumen_music/ui/pages/settings_page.dart';
 import 'package:lumen_music/ui/shell/desktop_shell.dart';
 import 'package:lumen_music/ui/shell/mobile_shell.dart';
@@ -32,6 +35,7 @@ import 'package:lumen_music/ui/widgets/album_art.dart';
 import 'package:lumen_music/ui/widgets/platform_badge.dart';
 import 'package:lumen_music/ui/widgets/playlist_card.dart';
 import 'package:lumen_music/ui/widgets/queue_drawer.dart';
+import 'package:lumen_music/ui/widgets/smooth_page_switcher.dart';
 import 'package:lumen_music/ui/widgets/song_row.dart';
 
 class _DirectHttpOverrides extends HttpOverrides {}
@@ -355,6 +359,14 @@ void main() {
               PlaylistItem(id: 12, name: '新歌榜', coverImgUrl: ''),
             ],
           ),
+          platformHotSearchProvider.overrideWith(
+            (ref, plat) async => [
+              HotSearchItem(
+                keyword: '${plat.shortLabel}热歌测试',
+                platform: plat,
+              ),
+            ],
+          ),
         ],
         child: MaterialApp(
           theme: AppleMusicTheme.light(),
@@ -394,7 +406,7 @@ void main() {
 
     await tester.tap(find.text('搜索').last);
     await tester.pumpAndSettle();
-    expect(find.text('热门搜索'), findsOneWidget);
+    expect(find.text('官方热搜榜'), findsOneWidget);
 
     await tester.tap(find.text('浏览').last);
     await tester.pumpAndSettle();
@@ -502,6 +514,11 @@ void main() {
               playlist: favPlaylist,
               tracks: [dailySong],
             ),
+          ),
+          platformHotSearchProvider.overrideWith(
+            (ref, plat) async => [
+              HotSearchItem(keyword: '${plat.shortLabel}热歌', platform: plat),
+            ],
           ),
         ],
         child: MaterialApp(
@@ -633,6 +650,11 @@ void main() {
               artists: [sampleArtist],
               albums: [sampleAlbum],
             ),
+          ),
+          platformHotSearchProvider.overrideWith(
+            (ref, plat) async => [
+              HotSearchItem(keyword: '${plat.shortLabel}热歌', platform: plat),
+            ],
           ),
         ],
         child: MaterialApp(
@@ -782,8 +804,8 @@ void main() {
               newSongs: [],
             ),
           ),
-          cloudDriveProvider.overrideWith(
-            (ref) async => const CloudDriveData(
+          cloudDriveByPlatformProvider.overrideWith(
+            (ref, plat) async => const CloudDriveData(
               count: 2,
               usedSizeBytes: 536870912,
               maxSizeBytes: 10737418240,
@@ -865,13 +887,26 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('关于与开源'), findsOneWidget);
-    expect(find.text('Lumen Music v1.2.0'), findsOneWidget);
+    expect(find.text('Lumen Music v1.3.0'), findsOneWidget);
     expect(find.text('https://github.com/lbh66600/Lumen-Music'), findsOneWidget);
     expect(find.text('免责声明'), findsOneWidget);
     expect(
       tester.getTopLeft(find.text('免责声明')).dy,
       greaterThan(tester.getTopLeft(find.text('关于与开源')).dy),
     );
+
+    // Cache limit presets should also be configurable on desktop SettingsPage
+    await tester.dragUntilVisible(
+      find.text('歌曲缓存上限'),
+      listFinder,
+      const Offset(0, 400),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('歌曲缓存上限'), findsOneWidget);
+    expect(find.text('2 GB'), findsOneWidget);
+    await tester.tap(find.text('5 GB'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('上限 5.00 GB'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -1095,8 +1130,8 @@ void main() {
               newSongs: [],
             ),
           ),
-          cloudDriveProvider.overrideWith(
-            (ref) async => const CloudDriveData(),
+          cloudDriveByPlatformProvider.overrideWith(
+            (ref, plat) async => CloudDriveData(platform: plat),
           ),
         ],
         child: MaterialApp(
@@ -1239,6 +1274,451 @@ void main() {
     expect(find.text('手机 QQ 扫码'), findsOneWidget);
     expect(find.text('微信扫码'), findsOneWidget);
     expect(find.byType(ChoiceChip), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('DesktopLyricsConfig round-trips and PlayerState.resolveLyricFrame computes karaoke progress', () {
+    const cfg = DesktopLyricsConfig(
+      enabled: true,
+      locked: true,
+      twoLineMode: true,
+      showTranslation: true,
+      karaokeHighlight: true,
+      fontSize: 30,
+      fontWeight: 800,
+      fontFamily: 'Microsoft YaHei UI',
+      activeColorValue: 0xFF14B866,
+      backgroundOpacity: 0.25,
+      cornerRadius: 18,
+      textAlign: DesktopLyricAlign.left,
+      windowWidth: 820,
+      windowHeight: 130,
+      windowX: 120,
+      windowY: 640,
+    );
+    final restored = DesktopLyricsConfig.fromJson(cfg.toJson());
+    expect(restored.enabled, isTrue);
+    expect(restored.locked, isTrue);
+    expect(restored.fontSize, 30);
+    expect(restored.fontWeight, 800);
+    expect(restored.fontFamily, 'Microsoft YaHei UI');
+    expect(restored.activeColorValue, 0xFF14B866);
+    expect(restored.backgroundOpacity, closeTo(0.25, 0.001));
+    expect(restored.textAlign, DesktopLyricAlign.left);
+    expect(restored.windowX, 120);
+    expect(restored.windowY, 640);
+
+    const pState = PlayerState(
+      queue: [
+        SongItem(
+          id: 1,
+          name: 'Lyric Track',
+          artists: [ArtistItem(id: 1, name: 'Singer')],
+          album: AlbumItem(id: 1, name: 'Alb', picUrl: ''),
+          duration: Duration(seconds: 30),
+        ),
+      ],
+      currentIndex: 0,
+      isPlaying: true,
+      position: Duration(milliseconds: 5850),
+      duration: Duration(seconds: 30),
+      lyrics: [
+        LyricLine(
+          timestamp: Duration(seconds: 2),
+          text: 'First line',
+          translation: '第一句',
+        ),
+        LyricLine(
+          timestamp: Duration(seconds: 10),
+          text: 'Second line',
+        ),
+      ],
+    );
+    final frame = pState.resolveLyricFrame(twoLineMode: true, showTranslation: true);
+    expect(frame.mainLine, 'First line');
+    expect(frame.subLine, '第一句');
+    expect(frame.lineProgress, closeTo(0.5, 0.01));
+
+    final noTrans = pState.resolveLyricFrame(twoLineMode: true, showTranslation: false);
+    expect(noTrans.subLine, 'Second line');
+  });
+
+  test('Kugou cloud AES/RSA helpers and CloudSongItem.fromKugouJson work cleanly', () {
+    final enc = kgPlaylistAesEncrypt({'page': 1, 'pagesize': 50, 'getkmr': 1});
+    final dec = kgPlaylistAesDecrypt(enc.cipherBytes, enc.key);
+    expect(dec, isA<Map>());
+    expect((dec as Map)['page'], 1);
+    expect(dec['pagesize'], 50);
+
+    expect(kgSignCloudKey('ABCDEF012345', 20026), hasLength(32));
+
+    final kgCloud = CloudSongItem.fromKugouJson({
+      'kv_id': 900123,
+      'album_audio_id': 456789,
+      'hash': 'DEADBEEF123456',
+      'name': 'Demo Singer - Cloud Song.flac',
+      'filesize': 41943040,
+      'bitrate': 1020,
+      'timelen': 245000,
+    });
+    expect(kgCloud.platform, MusicPlatform.kugou);
+    expect(kgCloud.kvId, 900123);
+    expect(kgCloud.song.isCloudTrack, isTrue);
+    expect(kgCloud.song.name, 'Cloud Song');
+    expect(kgCloud.song.artistNames, 'Demo Singer');
+    expect(kgCloud.qualityBadge, '无损 · 40.0 MB');
+  });
+
+  testWidgets('SearchPage renders categorized official hot searches and deletable search history',
+      (tester) async {
+    tester.view.physicalSize = const Size(420, 860);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          playerProvider.overrideWith(_StubPlayerNotifier.new),
+          platformHotSearchProvider.overrideWith(
+            (ref, plat) async => [
+              HotSearchItem(
+                keyword: '${plat.shortLabel}榜首热词',
+                description: '热度飙升',
+                badgeLabel: '热',
+                platform: plat,
+              ),
+              HotSearchItem(
+                keyword: '${plat.shortLabel}第二热词',
+                platform: plat,
+              ),
+            ],
+          ),
+        ],
+        child: MaterialApp(
+          theme: AppleMusicTheme.light(),
+          home: const Scaffold(body: SearchPage(query: '')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('官方热搜榜'), findsOneWidget);
+    expect(find.text('全部官方榜单'), findsOneWidget);
+    expect(find.text('网易云榜首热词'), findsOneWidget);
+
+    // Switch hot search category to QQ Music
+    await tester.tap(find.text('Q QQ音乐热搜'));
+    await tester.pumpAndSettle();
+    expect(find.text('QQ音乐榜首热词'), findsOneWidget);
+
+    // Enter search query to record search history, then return/delete individual & all
+    await tester.enterText(find.byType(TextField), '测试关键词');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+
+    expect(find.text('最近搜索'), findsOneWidget);
+    final historyChip = find.descendant(
+      of: find.byType(Wrap),
+      matching: find.text('测试关键词'),
+    );
+    expect(historyChip, findsOneWidget);
+
+    // Delete single item via X icon inside history chip
+    await tester.tap(
+      find.descendant(
+        of: find.byType(Wrap),
+        matching: find.byIcon(CupertinoIcons.xmark),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('最近搜索'), findsNothing);
+    expect(historyChip, findsNothing);
+
+    // Record another query and clear all via 清空记录
+    await tester.enterText(find.byType(TextField), '另一条搜索');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(find.text('清空记录'), findsOneWidget);
+    await tester.tap(find.text('清空记录'));
+    await tester.pumpAndSettle();
+    expect(find.text('最近搜索'), findsNothing);
+    final tf = tester.widget<TextField>(find.byType(TextField));
+    expect(tf.textAlignVertical, TextAlignVertical.center);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('MobileShell preserves Playlist scroll offset when returning from Artist/Album',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    const sampleArtist = ArtistItem(id: 501, name: 'Scroll Artist');
+    const sampleAlbum = AlbumItem(
+      id: 601,
+      name: 'Scroll Album',
+      picUrl: '',
+      artistName: 'Scroll Artist',
+    );
+    final tracks = List<SongItem>.generate(
+      45,
+      (i) => SongItem(
+        id: 1000 + i,
+        name: 'Track $i',
+        artists: const [sampleArtist],
+        album: sampleAlbum,
+        duration: const Duration(minutes: 3, seconds: 20),
+      ),
+    );
+    const playlist = PlaylistItem(
+      id: 777,
+      name: 'Long Scroll Playlist',
+      coverImgUrl: '',
+      creatorUserId: 1,
+      creatorName: 'Tester',
+      trackCount: 45,
+    );
+
+    final container = ProviderContainer(
+      overrides: [
+        playerProvider.overrideWith(_StubPlayerNotifier.new),
+        authProvider.overrideWith(_StubAuthNotifier.new),
+        listenNowProvider.overrideWith(
+          (ref) async => ListenNowData(
+            personalizedPlaylists: const [playlist],
+            dailySongs: tracks.take(2).toList(),
+            newSongs: const [],
+          ),
+        ),
+        playlistDetailProvider.overrideWith(
+          (ref, target) async => PlaylistDetailResult(
+            playlist: playlist,
+            tracks: tracks,
+          ),
+        ),
+        artistDetailProvider.overrideWith(
+          (ref, target) async => ArtistDetailResult(
+            artist: sampleArtist,
+            hotSongs: tracks.take(3).toList(),
+            albums: const [sampleAlbum],
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppleMusicTheme.light(),
+          home: const MobileShell(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Open long playlist
+    await tester.tap(find.text('Long Scroll Playlist'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PlaylistDetailPage), findsOneWidget);
+
+    // Scroll deep down the playlist
+    final scrollViewFinder = find.byType(CustomScrollView);
+    await tester.drag(scrollViewFinder, const Offset(0, -1400));
+    await tester.pumpAndSettle();
+
+    final scrolledPixels =
+        tester.state<ScrollableState>(find.byType(Scrollable).first).position.pixels;
+    expect(scrolledPixels, greaterThan(500));
+
+    // Push Artist page while scrolled down
+    container.read(navigationProvider.notifier).openArtistItem(sampleArtist);
+    await tester.pumpAndSettle();
+    expect(find.byType(ArtistDetailPage), findsOneWidget);
+
+    // Return back -> PlaylistDetailPage restores previous offset instead of jumping to 0
+    await tester.tap(find.text('返回'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PlaylistDetailPage), findsOneWidget);
+
+    final restoredPixels =
+        tester.state<ScrollableState>(find.byType(Scrollable).first).position.pixels;
+    expect(restoredPixels, closeTo(scrolledPixels, 2.0));
+    expect(tester.takeException(), isNull);
+  });
+
+  test('PlayerState.findLyricIndexAt binary search and AppPaths.pruneAudioCacheLru work cleanly',
+      () async {
+    const lines = [
+      LyricLine(timestamp: Duration(seconds: 1), text: 'L0'),
+      LyricLine(timestamp: Duration(seconds: 5), text: 'L1'),
+      LyricLine(timestamp: Duration(seconds: 10), text: 'L2'),
+      LyricLine(timestamp: Duration(seconds: 20), text: 'L3'),
+      LyricLine(timestamp: Duration(seconds: 35), text: 'L4'),
+    ];
+    expect(
+      PlayerState.findLyricIndexAt(lines, const Duration(milliseconds: 500)),
+      -1,
+    );
+    expect(
+      PlayerState.findLyricIndexAt(
+        lines,
+        const Duration(seconds: 5, milliseconds: 200),
+        hintIndex: 0,
+      ),
+      1,
+    );
+    expect(
+      PlayerState.findLyricIndexAt(
+        lines,
+        const Duration(seconds: 22),
+        hintIndex: 0,
+      ),
+      3,
+    );
+    expect(
+      PlayerState.findLyricIndexAt(
+        lines,
+        const Duration(seconds: 2),
+        hintIndex: 4,
+      ),
+      0,
+    );
+
+    final tempDir = await Directory.systemTemp.createTemp('lumen_lru_test_');
+    addTearDown(() async {
+      if (await tempDir.exists()) {
+        await tempDir.delete(recursive: true);
+      }
+    });
+    final fOld = File(AppPaths.join(tempDir.path, 'old.flac'))
+      ..writeAsBytesSync(List<int>.filled(600, 1));
+    await fOld.setLastModified(DateTime(2025, 1, 1));
+
+    final fMid = File(AppPaths.join(tempDir.path, 'mid.flac'))
+      ..writeAsBytesSync(List<int>.filled(600, 2));
+    await fMid.setLastModified(DateTime(2025, 1, 2));
+
+    final fNew = File(AppPaths.join(tempDir.path, 'new.flac'))
+      ..writeAsBytesSync(List<int>.filled(600, 3));
+    await fNew.setLastModified(DateTime(2025, 1, 3));
+
+    final unlimitedDeleted = await AppPaths.pruneAudioCacheLru(
+      dirOverride: tempDir,
+      maxBytes: 0,
+    );
+    expect(unlimitedDeleted, 0);
+    expect(await fMid.exists(), isTrue);
+
+    final deletedCount = await AppPaths.pruneAudioCacheLru(
+      dirOverride: tempDir,
+      maxBytes: 1200,
+      excludePath: fNew.path,
+    );
+    expect(deletedCount, 1);
+    expect(await fOld.exists(), isFalse);
+    expect(await fMid.exists(), isTrue);
+    expect(await fNew.exists(), isTrue);
+  });
+
+  testWidgets('SmoothPageSwitcher keeps pop transitions 100% opaque without ghosting',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppleMusicTheme.light(),
+        home: const SmoothPageSwitcher(
+          pageKey: ValueKey('page-a'),
+          transition: NavTransition.tab,
+          child: Center(child: Text('Page A')),
+        ),
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppleMusicTheme.light(),
+        home: const SmoothPageSwitcher(
+          pageKey: ValueKey('page-b'),
+          transition: NavTransition.push,
+          child: Center(child: Text('Page B')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppleMusicTheme.light(),
+        home: const SmoothPageSwitcher(
+          pageKey: ValueKey('page-a'),
+          transition: NavTransition.pop,
+          child: Center(child: Text('Page A')),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 120));
+
+    final opacities = tester.widgetList<Opacity>(find.byType(Opacity));
+    for (final op in opacities) {
+      expect(op.opacity, 1.0);
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('Page A'), findsOneWidget);
+    expect(find.text('Page B'), findsNothing);
+  });
+
+  testWidgets('LyricsOverlay hides desktop lyrics buttons and shows audio channel picker',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    expect(
+      WindowsMpvPlayer.classifyDeviceKind('auto', 'Autoselect device'),
+      AudioOutputKind.auto,
+    );
+    expect(
+      WindowsMpvPlayer.classifyDeviceKind(
+        'wasapi/{1}',
+        '扬声器 (Realtek(R) Audio)',
+      ),
+      AudioOutputKind.speaker,
+    );
+    expect(
+      WindowsMpvPlayer.classifyDeviceKind('wasapi/{2}', '耳机 (USB Audio)'),
+      AudioOutputKind.headphone,
+    );
+    expect(
+      WindowsMpvPlayer.classifyDeviceKind(
+        'wasapi/{3}',
+        '耳机 (WH-1000XM5 Bluetooth)',
+      ),
+      AudioOutputKind.bluetooth,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          playerProvider.overrideWith(_StubPlayerNotifier.new),
+          authProvider.overrideWith(_StubAuthNotifier.new),
+        ],
+        child: MaterialApp(
+          theme: AppleMusicTheme.light(),
+          home: const LyricsOverlay(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('桌面歌词'), findsNothing);
+    expect(find.text('桌面歌词开'), findsNothing);
+    expect(find.byTooltip('自定义桌面歌词与全局歌词'), findsNothing);
+    expect(find.text('无损 FLAC'), findsOneWidget);
+    expect(find.text('自动'), findsOneWidget);
+
+    await tester.tap(find.text('自动'));
+    await tester.pumpAndSettle();
+    expect(find.text('播放渠道'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

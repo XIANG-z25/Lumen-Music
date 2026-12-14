@@ -70,6 +70,8 @@ class WindowsTray {
   std::wstring tooltip_ = L"Lumen Music \u2014 \u7f51\u6613\u4e91\u5ba2\u6237\u7aef";
   std::wstring song_title_;
   bool is_playing_ = false;
+  bool desktop_lyrics_visible_ = false;
+  bool desktop_lyrics_locked_ = false;
 };
 
 #endif  // RUNNER_WINDOWS_TRAY_H_

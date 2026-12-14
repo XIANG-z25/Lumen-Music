@@ -22,10 +22,10 @@
 
 ### 主要特性
 - **多平台支持与聚合模式**：支持 **网易云音乐 (W)**、**QQ 音乐 (Q)**、**酷狗音乐 (K)** 独立扫码 / Cookie 登录；默认单平台视图，可一键开启「聚合模式」汇总推荐、榜单、分类搜索、可折叠分平台资料库、最近播放与跨平台歌曲平替加入歌单。
-- **仿 Apple Music 界面**：磨砂质感导航与流畅过渡动效，支持 **Windows 桌面端** 与 **Android 移动端**（含 iOS 工程结构）。
-- **无损音质与歌词**：基于 `media_kit` (`libmpv`)，支持 Hi-Res / FLAC 无损 / 极高 / 标准音质切换、同步翻译 / 逐字 KRC 歌词与完整歌单加载。
-- **发现、资料库与本地音乐**：歌单、艺人、专辑多维搜索与详情页，支持网易云网盘、歌曲下载、本地音乐扫描及自定义主题配色。
-- **双端系统适配**：Windows 支持单实例、系统托盘驻留/退出与全局快捷键；Android 支持 `MediaSession` 媒体控制、底部栏双击快捷手势与小窗适配。
+- **仿 Apple Music 界面**：100% 不透明无残影滑动转场、歌单/艺人/搜索页返回保留原滚动位置，以及 Android 端省电磨砂自适应降级，兼顾流畅度与续航表现。
+- **无损音质、播放渠道与双端桌面歌词**：基于 `media_kit` (`libmpv`)，支持 Hi-Res / FLAC 无损音质、音质与音频输出渠道切换（Windows 实时切换扬声器/耳机/蓝牙，Android 联动系统媒体输出面板）、高度可定制的 Windows/Android 悬浮桌面歌词，以及应用内/通知栏/状态栏实时全局歌词与快捷开关。
+- **发现、云盘与本地管理**：同步三平台官方分类热搜榜与可单删/清空的本地搜索历史；支持网易云与酷狗我的云盘、歌曲下载、本地音乐扫描及自定义 LRU 歌曲缓存上限（500 MB ~ 10 GB / 不限制）。
+- **系统集成优化**：Windows 支持单实例、系统托盘控制与全局快捷键；Android 支持原生 `AudioManager` 音频焦点管理、`MediaSession` 媒体控制、`Notification.Action` / `CustomAction` 歌词开关与小窗适配。
 
 ### 未来计划
 - 完善 **iOS** 端正式适配，并探索接入更多音乐平台与插件扩展。
@@ -48,10 +48,11 @@ flutter build apk --release       # Android 移动端
 
 **Lumen Music** is an open-source, Apple Music-inspired cross-platform third-party music client supporting **NetEase Cloud Music (`W`)**, **QQ Music (`Q`)**, and **Kugou Music (`K`)**, built with Flutter for **Windows** and **Android** (with iOS project scaffolding included).
 
-- **Multi-Platform & Aggregation Mode**: Independent QR / Cookie login for NetEase, QQ Music, and Kugou; clean single-platform mode by default with optional Aggregation Mode featuring collapsible categorized libraries, platform/category search filters, and cross-platform track matching.
-- **Apple Music-Inspired UI**: Frosted navigation, smooth transitions, custom accent themes, Windows tray & global hotkeys, and Android `MediaSession` controls.
-- **Lossless Playback & Lyrics**: Powered by `media_kit` (`libmpv`) with FLAC / Hi-Res playback, synchronized & KRC lyrics, and full-playlist loading.
-- **Library & Discovery**: Search tracks, playlists, artists, and albums; manage cloud drive, downloads, and local audio.
+- **Multi-Platform & Aggregation Mode**: Independent QR / Cookie login for NetEase, QQ Music, and Kugou; single-platform mode by default with optional Aggregation Mode featuring collapsible categorized libraries, platform/category filters, and cross-platform track matching.
+- **Refined Apple Music-Inspired UI**: Smooth opaque directional transitions with automatic scroll-offset restoration, responsive layouts, customizable themes, and adaptive frosted blur fallback for Android battery saving.
+- **Lossless Playback, Audio Routing & Desktop Lyrics**: Powered by `media_kit` (`libmpv`) with Hi-Res / FLAC playback, playback output channel selection (live WASAPI device switching on Windows + Android system output routing), customizable Windows & Android floating desktop lyrics, and global status-bar/notification live lyrics with quick toggle controls.
+- **Discovery, Cloud & Local Library**: Categorized official hot searches across platforms, manageable local search history, NetEase & Kugou Cloud Drive support, downloads, local audio scanning, and user-configurable LRU audio cache limits.
+- **Native System Integration**: Windows single-instance, tray residency, and global hotkeys; Android `AudioFocus` management, `MediaSession` controls, notification custom actions, and split-screen/small-window layouts.
 - **Roadmap**: Potential future support for full **iOS** release and additional music platforms.
 - **About the Author**: The author does not know any code or programming languages; this entire project was built by AI.
 

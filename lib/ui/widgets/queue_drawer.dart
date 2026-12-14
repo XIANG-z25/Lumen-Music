@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../providers/navigation_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../theme/apple_music_theme.dart';
+import 'adaptive_blur.dart';
 import 'album_art.dart';
 import 'platform_badge.dart';
 
@@ -18,7 +17,9 @@ class QueueDrawer extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.palette;
-    final player = ref.watch(playerProvider);
+    final queue = ref.watch(playerProvider.select((s) => s.queue));
+    final currentIndex =
+        ref.watch(playerProvider.select((s) => s.currentIndex));
     final isMobile = isMobileUi(context);
     final useDarkGlass = darkGlass && isMobile;
 
@@ -76,7 +77,7 @@ class QueueDrawer extends ConsumerWidget {
                 ),
                 const Spacer(),
                 Text(
-                  '${player.queue.length} 首',
+                  '${queue.length} 首',
                   style: TextStyle(
                     fontSize: 12,
                     color: secondaryText,
@@ -98,25 +99,26 @@ class QueueDrawer extends ConsumerWidget {
           ),
           Divider(color: dividerColor, height: 1),
           Expanded(
-            child: player.queue.isEmpty
+            child: queue.isEmpty
                 ? Center(
                     child: Text(
                       '队列为空',
                       style: TextStyle(color: tertiaryText),
                     ),
                   )
-                : ClipRect(
-                    child: Material(
-                      type: MaterialType.transparency,
-                      child: ListView.builder(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 8,
-                        ),
-                        itemCount: player.queue.length,
-                        itemBuilder: (context, index) {
-                          final song = player.queue[index];
-                          final isCurrent = index == player.currentIndex;
+                : RepaintBoundary(
+                    child: ClipRect(
+                      child: Material(
+                        type: MaterialType.transparency,
+                        child: ListView.builder(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          itemCount: queue.length,
+                          itemBuilder: (context, index) {
+                            final song = queue[index];
+                            final isCurrent = index == currentIndex;
                           return Padding(
                             padding: const EdgeInsets.symmetric(vertical: 1.5),
                             child: InkWell(
@@ -209,6 +211,7 @@ class QueueDrawer extends ConsumerWidget {
                       ),
                     ),
                   ),
+                ),
           ),
         ],
       ),
@@ -216,11 +219,11 @@ class QueueDrawer extends ConsumerWidget {
 
     if (!useDarkGlass) return content;
 
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
-        child: content,
-      ),
+    return AdaptiveFrostedBlur(
+      sigma: 30,
+      androidMaxSigma: 20,
+      fallbackColor: const Color(0xFF1A1A1E).withValues(alpha: 0.94),
+      child: content,
     );
   }
 }

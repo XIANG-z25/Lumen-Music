@@ -14,6 +14,7 @@ import '../widgets/album_art.dart';
 import '../widgets/platform_account_menu.dart';
 import '../widgets/platform_badge.dart';
 import '../widgets/playlist_card.dart';
+import '../widgets/route_scroll_scope.dart';
 import '../widgets/song_context_menu.dart';
 import 'login_dialog.dart';
 import 'mobile_library_home_page.dart';
@@ -65,6 +66,7 @@ class ListenNowPage extends ConsumerWidget {
         final textScale =
             MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.4);
         return ListView(
+          key: RouteStorageScope.scrollKey(context, 'listen_now'),
           padding: EdgeInsets.fromLTRB(
             isMobile ? 0 : hPad,
             isMobile ? 16 : 24,

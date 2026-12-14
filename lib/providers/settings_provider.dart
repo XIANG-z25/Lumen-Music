@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/system/android_system_service.dart';
 import '../core/system/app_paths.dart';
+import '../core/system/desktop_lyrics_service.dart';
 import '../core/system/windows_hotkey_service.dart';
 import '../core/system/windows_startup_service.dart';
 import '../core/system/windows_tray_service.dart';
@@ -32,6 +33,14 @@ class SettingsState {
   final bool sleepAfterCurrentTrack;
   final SleepTimerAction sleepTimerAction;
   final CloseButtonBehavior closeButtonBehavior;
+  final List<String> searchHistory;
+  final DesktopLyricsConfig desktopLyrics;
+  final bool enableGlobalStatusBarLyrics;
+  final GlobalStatusLyricMode globalStatusLyricMode;
+  final bool enableInAppGlobalLyricBar;
+  final bool androidLowPowerBlur;
+  final int audioCacheMaxBytes;
+  final int openDesktopLyricsCustomizerSeq;
   final int cacheSizeBytes;
   final int cacheFileCount;
   final List<ShortcutAction> globalHotkeyConflicts;
@@ -52,6 +61,14 @@ class SettingsState {
     this.sleepAfterCurrentTrack = false,
     this.sleepTimerAction = SleepTimerAction.pause,
     this.closeButtonBehavior = CloseButtonBehavior.minimizeToTray,
+    this.searchHistory = const [],
+    this.desktopLyrics = const DesktopLyricsConfig(),
+    this.enableGlobalStatusBarLyrics = true,
+    this.globalStatusLyricMode = GlobalStatusLyricMode.subtitle,
+    this.enableInAppGlobalLyricBar = true,
+    this.androidLowPowerBlur = false,
+    this.audioCacheMaxBytes = AppPaths.defaultAudioCacheLimitBytes,
+    this.openDesktopLyricsCustomizerSeq = 0,
     this.cacheSizeBytes = 0,
     this.cacheFileCount = 0,
     this.globalHotkeyConflicts = const [],
@@ -79,6 +96,14 @@ class SettingsState {
     bool? sleepAfterCurrentTrack,
     SleepTimerAction? sleepTimerAction,
     CloseButtonBehavior? closeButtonBehavior,
+    List<String>? searchHistory,
+    DesktopLyricsConfig? desktopLyrics,
+    bool? enableGlobalStatusBarLyrics,
+    GlobalStatusLyricMode? globalStatusLyricMode,
+    bool? enableInAppGlobalLyricBar,
+    bool? androidLowPowerBlur,
+    int? audioCacheMaxBytes,
+    int? openDesktopLyricsCustomizerSeq,
     int? cacheSizeBytes,
     int? cacheFileCount,
     List<ShortcutAction>? globalHotkeyConflicts,
@@ -103,6 +128,19 @@ class SettingsState {
           sleepAfterCurrentTrack ?? this.sleepAfterCurrentTrack,
       sleepTimerAction: sleepTimerAction ?? this.sleepTimerAction,
       closeButtonBehavior: closeButtonBehavior ?? this.closeButtonBehavior,
+      searchHistory: searchHistory ?? this.searchHistory,
+      desktopLyrics: desktopLyrics ?? this.desktopLyrics,
+      enableGlobalStatusBarLyrics:
+          enableGlobalStatusBarLyrics ?? this.enableGlobalStatusBarLyrics,
+      globalStatusLyricMode:
+          globalStatusLyricMode ?? this.globalStatusLyricMode,
+      enableInAppGlobalLyricBar:
+          enableInAppGlobalLyricBar ?? this.enableInAppGlobalLyricBar,
+      androidLowPowerBlur:
+          androidLowPowerBlur ?? this.androidLowPowerBlur,
+      audioCacheMaxBytes: audioCacheMaxBytes ?? this.audioCacheMaxBytes,
+      openDesktopLyricsCustomizerSeq:
+          openDesktopLyricsCustomizerSeq ?? this.openDesktopLyricsCustomizerSeq,
       cacheSizeBytes: cacheSizeBytes ?? this.cacheSizeBytes,
       cacheFileCount: cacheFileCount ?? this.cacheFileCount,
       globalHotkeyConflicts:
@@ -132,6 +170,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
     ref.onDispose(() {
       _sleepCountdownTimer?.cancel();
       unawaited(_hotkeyService.stop());
+      DesktopLyricsService.instance.dispose();
     });
 
     Future.microtask(_init);
@@ -190,6 +229,30 @@ class SettingsNotifier extends Notifier<SettingsState> {
       }
     }
 
+    final rawHistory = map['searchHistory'];
+    final parsedHistory = rawHistory is List
+        ? rawHistory
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .take(24)
+            .toList()
+        : const <String>[];
+
+    final rawDesktopLyrics = map['desktopLyrics'];
+    var parsedDesktopLyrics = rawDesktopLyrics is Map<String, dynamic>
+        ? DesktopLyricsConfig.fromJson(rawDesktopLyrics)
+        : (rawDesktopLyrics is Map
+            ? DesktopLyricsConfig.fromJson(
+                Map<String, dynamic>.from(rawDesktopLyrics),
+              )
+            : const DesktopLyricsConfig());
+    if (Platform.isAndroid && parsedDesktopLyrics.enabled) {
+      final hasPerm = await DesktopLyricsService.instance.hasOverlayPermission();
+      if (!hasPerm) {
+        parsedDesktopLyrics = parsedDesktopLyrics.copyWith(enabled: false);
+      }
+    }
+
     final startupEnabled = await WindowsStartupService.isEnabled();
 
     state = state.copyWith(
@@ -208,8 +271,30 @@ class SettingsNotifier extends Notifier<SettingsState> {
           SleepTimerAction.fromId(map['sleepTimerAction']?.toString()),
       closeButtonBehavior:
           CloseButtonBehavior.fromId(map['closeButtonBehavior']?.toString()),
+      searchHistory: parsedHistory,
+      desktopLyrics: parsedDesktopLyrics,
+      enableGlobalStatusBarLyrics: map['enableGlobalStatusBarLyrics'] != false,
+      globalStatusLyricMode: GlobalStatusLyricMode.fromId(
+        map['globalStatusLyricMode']?.toString(),
+      ),
+      enableInAppGlobalLyricBar: map['enableInAppGlobalLyricBar'] != false,
+      androidLowPowerBlur: map['androidLowPowerBlur'] == true,
+      audioCacheMaxBytes: (map['audioCacheMaxBytes'] as num?)?.toInt() ??
+          AppPaths.defaultAudioCacheLimitBytes,
       shortcuts: parsedShortcuts,
     );
+
+    DesktopLyricsService.instance.init(onEvent: _handleDesktopLyricsEvent);
+    if (Platform.isAndroid) {
+      AndroidAudioService.instance.setUnlockDesktopLyricsHandler(
+        () => unawaited(setDesktopLyricsLocked(false)),
+      );
+      AndroidAudioService.instance.setDesktopLyricsEnabledHandler(
+        (enabled) => unawaited(setDesktopLyricsEnabled(enabled)),
+      );
+    }
+
+    await AppPaths.pruneAudioCacheLru(maxBytes: state.audioCacheMaxBytes);
 
     await Future.wait([
       _syncGlobalHotkeys(),
@@ -217,6 +302,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
       WindowsTrayService.instance.setCloseBehavior(
         state.closeButtonBehavior == CloseButtonBehavior.minimizeToTray,
       ),
+      _syncDesktopLyricsNative(),
     ]);
   }
 
@@ -250,6 +336,13 @@ class SettingsNotifier extends Notifier<SettingsState> {
           'enableGlobalHotkeys': state.enableGlobalHotkeys,
           'sleepTimerAction': state.sleepTimerAction.id,
           'closeButtonBehavior': state.closeButtonBehavior.id,
+          'searchHistory': state.searchHistory,
+          'desktopLyrics': state.desktopLyrics.toJson(),
+          'enableGlobalStatusBarLyrics': state.enableGlobalStatusBarLyrics,
+          'globalStatusLyricMode': state.globalStatusLyricMode.id,
+          'enableInAppGlobalLyricBar': state.enableInAppGlobalLyricBar,
+          'androidLowPowerBlur': state.androidLowPowerBlur,
+          'audioCacheMaxBytes': state.audioCacheMaxBytes,
           'shortcuts': shortcutsMap,
         });
         await file.writeAsString(jsonEncode(existing));
@@ -268,6 +361,13 @@ class SettingsNotifier extends Notifier<SettingsState> {
             'enableGlobalHotkeys': state.enableGlobalHotkeys,
             'sleepTimerAction': state.sleepTimerAction.id,
             'closeButtonBehavior': state.closeButtonBehavior.id,
+            'searchHistory': state.searchHistory,
+            'desktopLyrics': state.desktopLyrics.toJson(),
+            'enableGlobalStatusBarLyrics': state.enableGlobalStatusBarLyrics,
+            'globalStatusLyricMode': state.globalStatusLyricMode.id,
+            'enableInAppGlobalLyricBar': state.enableInAppGlobalLyricBar,
+            'androidLowPowerBlur': state.androidLowPowerBlur,
+            'audioCacheMaxBytes': state.audioCacheMaxBytes,
             'shortcuts': shortcutsMap,
           }),
         );
@@ -302,6 +402,8 @@ class SettingsNotifier extends Notifier<SettingsState> {
         unawaited(playerNotifier.toggleMute());
       case ShortcutAction.toggleLyrics:
         ref.read(navigationProvider.notifier).toggleLyricsOverlay();
+      case ShortcutAction.toggleDesktopLyrics:
+        unawaited(setDesktopLyricsEnabled(!state.desktopLyrics.enabled));
       case ShortcutAction.toggleLike:
         final song = ref.read(playerProvider).currentSong;
         final auth = ref.read(authProvider);
@@ -339,6 +441,182 @@ class SettingsNotifier extends Notifier<SettingsState> {
   Future<void> setLyricFontScale(double scale) async {
     state = state.copyWith(lyricFontScale: scale.clamp(0.8, 1.35));
     await _persist();
+  }
+
+  Future<void> addSearchHistory(String query) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return;
+    final lower = trimmed.toLowerCase();
+    final updated = <String>[
+      trimmed,
+      ...state.searchHistory.where((e) => e.toLowerCase() != lower),
+    ].take(24).toList();
+    state = state.copyWith(searchHistory: updated);
+    await _persist();
+  }
+
+  Future<void> removeSearchHistoryItem(String query) async {
+    final updated = state.searchHistory.where((e) => e != query).toList();
+    state = state.copyWith(searchHistory: updated);
+    await _persist();
+  }
+
+  Future<void> clearSearchHistory() async {
+    if (state.searchHistory.isEmpty) return;
+    state = state.copyWith(searchHistory: const []);
+    await _persist();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Desktop & Global Lyrics
+  // ---------------------------------------------------------------------------
+
+  Future<void> _syncDesktopLyricsNative() async {
+    await DesktopLyricsService.instance.applyConfig(state.desktopLyrics);
+    await DesktopLyricsService.instance.setVisible(state.desktopLyrics.enabled);
+    ref.read(playerProvider.notifier).pushLyricsSnapshot();
+  }
+
+  void _handleDesktopLyricsEvent(String action, Map<String, dynamic> data) {
+    final playerNotifier = ref.read(playerProvider.notifier);
+    switch (action) {
+      case 'playPause':
+        unawaited(playerNotifier.togglePlayPause());
+      case 'prev':
+        unawaited(playerNotifier.previous());
+      case 'next':
+        unawaited(playerNotifier.next());
+      case 'toggleLock':
+        unawaited(setDesktopLyricsLocked(!state.desktopLyrics.locked));
+      case 'close':
+        unawaited(setDesktopLyricsEnabled(false));
+      case 'openSettings':
+        if (Platform.isWindows) {
+          unawaited(WindowsTrayService.instance.showMainWindow());
+        }
+        requestOpenDesktopLyricsCustomizer();
+      case 'positionChanged':
+        final x = (data['x'] as num?)?.toDouble();
+        final y = (data['y'] as num?)?.toDouble();
+        final w = (data['width'] as num?)?.toDouble();
+        final h = (data['height'] as num?)?.toDouble();
+        state = state.copyWith(
+          desktopLyrics: state.desktopLyrics.copyWith(
+            windowX: x,
+            windowY: y,
+            windowWidth: w,
+            windowHeight: h,
+          ),
+        );
+        unawaited(_persist());
+    }
+  }
+
+  Future<bool> setDesktopLyricsEnabled(bool enabled) async {
+    if (enabled && Platform.isAndroid) {
+      final hasPerm = await DesktopLyricsService.instance.hasOverlayPermission();
+      if (!hasPerm) {
+        await DesktopLyricsService.instance.requestOverlayPermission();
+        state = state.copyWith(
+          statusMessage: '请在系统设置中授予「显示在其他应用上层」权限后再次开启桌面歌词',
+        );
+        return false;
+      }
+    }
+    final next = state.desktopLyrics.copyWith(enabled: enabled);
+    state = state.copyWith(
+      desktopLyrics: next,
+      statusMessage: enabled ? '已开启桌面歌词' : '已关闭桌面歌词',
+    );
+    await _persist();
+    await _syncDesktopLyricsNative();
+    return true;
+  }
+
+  Future<void> setDesktopLyricsLocked(bool locked) async {
+    final next = state.desktopLyrics.copyWith(locked: locked);
+    state = state.copyWith(
+      desktopLyrics: next,
+      statusMessage: locked
+          ? (Platform.isWindows
+              ? '已锁定桌面歌词（可通过托盘图标或应用顶部按钮解锁）'
+              : '已锁定悬浮歌词（可在通知栏或应用内解锁）')
+          : '已解锁桌面歌词，可自由拖动调整位置',
+    );
+    await _persist();
+    await _syncDesktopLyricsNative();
+  }
+
+  Future<void> updateDesktopLyricsConfig(DesktopLyricsConfig config) async {
+    state = state.copyWith(desktopLyrics: config);
+    await _persist();
+    await DesktopLyricsService.instance.applyConfig(config);
+    if (config.enabled) {
+      ref.read(playerProvider.notifier).pushLyricsSnapshot();
+    }
+  }
+
+  Future<void> resetDesktopLyricsConfig() async {
+    final next = DesktopLyricsConfig(
+      enabled: state.desktopLyrics.enabled,
+      locked: false,
+    );
+    state = state.copyWith(
+      desktopLyrics: next,
+      statusMessage: '已恢复桌面歌词默认样式',
+    );
+    await _persist();
+    await _syncDesktopLyricsNative();
+  }
+
+  Future<void> setEnableGlobalStatusBarLyrics(bool enabled) async {
+    state = state.copyWith(enableGlobalStatusBarLyrics: enabled);
+    await _persist();
+    ref.read(playerProvider.notifier).pushLyricsSnapshot();
+  }
+
+  Future<void> setGlobalStatusLyricMode(GlobalStatusLyricMode mode) async {
+    state = state.copyWith(globalStatusLyricMode: mode);
+    await _persist();
+    ref.read(playerProvider.notifier).pushLyricsSnapshot();
+  }
+
+  Future<void> setEnableInAppGlobalLyricBar(bool enabled) async {
+    state = state.copyWith(enableInAppGlobalLyricBar: enabled);
+    await _persist();
+  }
+
+  Future<void> setAndroidLowPowerBlur(bool enabled) async {
+    state = state.copyWith(
+      androidLowPowerBlur: enabled,
+      statusMessage: enabled
+          ? '已开启省电磨砂模式（禁用实时背景模糊）'
+          : '已恢复常规磨砂视觉效果',
+    );
+    await _persist();
+  }
+
+  Future<void> setAudioCacheMaxBytes(int bytes) async {
+    final safeBytes = bytes <= 0 ? 0 : bytes;
+    state = state.copyWith(audioCacheMaxBytes: safeBytes);
+    await _persist();
+    if (safeBytes > 0) {
+      await AppPaths.pruneAudioCacheLru(maxBytes: safeBytes);
+      await refreshCacheStats();
+    }
+    final label = switch (safeBytes) {
+      0 => '不限制',
+      final b when b >= 1024 * 1024 * 1024 =>
+        '${(b / (1024 * 1024 * 1024)).toStringAsFixed(b % (1024 * 1024 * 1024) == 0 ? 0 : 1)} GB',
+      final b => '${(b / (1024 * 1024)).round()} MB',
+    };
+    state = state.copyWith(statusMessage: '已设置歌曲缓存上限为 $label');
+  }
+
+  void requestOpenDesktopLyricsCustomizer() {
+    state = state.copyWith(
+      openDesktopLyricsCustomizerSeq: state.openDesktopLyricsCustomizerSeq + 1,
+    );
   }
 
   Future<void> setLaunchAtStartup(bool enabled) async {

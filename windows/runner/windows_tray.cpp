@@ -31,6 +31,8 @@ constexpr UINT kCmdPrev = 2002;
 constexpr UINT kCmdNext = 2003;
 constexpr UINT kCmdShowWindow = 2004;
 constexpr UINT kCmdExitApp = 2005;
+constexpr UINT kCmdToggleDesktopLyrics = 2006;
+constexpr UINT kCmdToggleLyricsLock = 2007;
 
 std::wstring Utf16FromUtf8(const std::string& utf8) {
   if (utf8.empty()) {
@@ -114,6 +116,10 @@ void WindowsTray::Initialize(HWND hwnd, flutter::BinaryMessenger* messenger) {
             const std::string tip = GetStringArg(args, "tooltip");
             const std::string song = GetStringArg(args, "songTitle");
             is_playing_ = GetBoolArg(args, "isPlaying", false);
+            desktop_lyrics_visible_ =
+                GetBoolArg(args, "desktopLyricsVisible", false);
+            desktop_lyrics_locked_ =
+                GetBoolArg(args, "desktopLyricsLocked", false);
             if (!tip.empty()) {
               tooltip_ = Utf16FromUtf8(tip);
             }
@@ -433,6 +439,19 @@ void WindowsTray::ShowContextMenu() {
   ::AppendMenuW(menu, MF_STRING, kCmdPrev, L"\u4e0a\u4e00\u9996");
   ::AppendMenuW(menu, MF_STRING, kCmdNext, L"\u4e0b\u4e00\u9996");
   ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  ::AppendMenuW(
+      menu,
+      MF_STRING | (desktop_lyrics_visible_ ? MF_CHECKED : MF_UNCHECKED),
+      kCmdToggleDesktopLyrics, L"\u684c\u9762\u6b4c\u8bcd");
+  if (desktop_lyrics_visible_) {
+    ::AppendMenuW(
+        menu,
+        MF_STRING | (desktop_lyrics_locked_ ? MF_CHECKED : MF_UNCHECKED),
+        kCmdToggleLyricsLock,
+        desktop_lyrics_locked_ ? L"\u89e3\u9501\u684c\u9762\u6b4c\u8bcd"
+                               : L"\u9501\u5b9a\u684c\u9762\u6b4c\u8bcd");
+  }
+  ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   ::AppendMenuW(menu, MF_STRING, kCmdShowWindow, L"\u663e\u793a\u4e3b\u754c\u9762");
   ::AppendMenuW(menu, MF_STRING, kCmdExitApp, L"\u9000\u51fa\u5e94\u7528");
 
@@ -459,6 +478,12 @@ void WindowsTray::ShowContextMenu() {
       break;
     case kCmdNext:
       NotifyDartAction("next");
+      break;
+    case kCmdToggleDesktopLyrics:
+      NotifyDartAction("toggle_desktop_lyrics");
+      break;
+    case kCmdToggleLyricsLock:
+      NotifyDartAction("toggle_lyrics_lock");
       break;
     case kCmdShowWindow:
       ShowMainWindow();

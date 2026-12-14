@@ -106,6 +106,9 @@ class AndroidAudioService {
 
   bool _initialized = false;
   VoidCallback? _onOpenNowPlaying;
+  VoidCallback? _onUnlockDesktopLyrics;
+  void Function(bool enabled)? _onSetDesktopLyricsEnabled;
+  VoidCallback? _onAudioDevicesChanged;
   bool _pendingOpenNowPlaying = false;
 
   void setOpenNowPlayingHandler(VoidCallback? handler) {
@@ -116,6 +119,18 @@ class AndroidAudioService {
     }
   }
 
+  void setUnlockDesktopLyricsHandler(VoidCallback? handler) {
+    _onUnlockDesktopLyrics = handler;
+  }
+
+  void setDesktopLyricsEnabledHandler(void Function(bool enabled)? handler) {
+    _onSetDesktopLyricsEnabled = handler;
+  }
+
+  void setAudioDevicesChangedHandler(VoidCallback? handler) {
+    _onAudioDevicesChanged = handler;
+  }
+
   void init({
     required Future<void> Function() onPlay,
     required Future<void> Function() onPause,
@@ -123,6 +138,7 @@ class AndroidAudioService {
     required Future<void> Function() onNext,
     required Future<void> Function() onPrevious,
     required Future<void> Function(Duration position) onSeekTo,
+    Future<void> Function(bool ducked)? onAudioFocusDuck,
   }) {
     if (!Platform.isAndroid || _initialized) return;
     _initialized = true;
@@ -141,6 +157,10 @@ class AndroidAudioService {
         case 'seekTo':
           final ms = (call.arguments as num?)?.toInt() ?? 0;
           await onSeekTo(Duration(milliseconds: ms));
+        case 'audioFocusDuck':
+          if (onAudioFocusDuck != null) {
+            await onAudioFocusDuck(call.arguments == true);
+          }
         case 'openNowPlaying':
           final handler = _onOpenNowPlaying;
           if (handler != null) {
@@ -148,8 +168,74 @@ class AndroidAudioService {
           } else {
             _pendingOpenNowPlaying = true;
           }
+        case 'unlockDesktopLyrics':
+          _onUnlockDesktopLyrics?.call();
+        case 'setDesktopLyricsEnabled':
+          _onSetDesktopLyricsEnabled?.call(call.arguments == true);
+        case 'audioDevicesChanged':
+          _onAudioDevicesChanged?.call();
       }
     });
+  }
+
+  Future<void> requestAudioFocus() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('requestAudioFocus');
+    } catch (_) {}
+  }
+
+  Future<void> abandonAudioFocus() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('abandonAudioFocus');
+    } catch (_) {}
+  }
+
+  Future<List<AudioOutputDevice>> getAudioOutputDevices() async {
+    if (!Platform.isAndroid) return const [];
+    try {
+      final raw = await _channel.invokeListMethod<dynamic>(
+        'getAudioOutputDevices',
+      );
+      if (raw == null) return const [];
+      return raw
+          .whereType<Map<dynamic, dynamic>>()
+          .map(
+            (m) => AudioOutputDevice(
+              id: (m['id'] ?? 'auto').toString(),
+              name: (m['name'] ?? '自动').toString(),
+              kind: AudioOutputKind.fromId(m['kind']?.toString()),
+              isConnected: m['connected'] != false,
+              isActive: m['active'] == true,
+            ),
+          )
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<String> setAudioOutputRoute(String deviceId) async {
+    if (!Platform.isAndroid) return 'unsupported';
+    try {
+      return await _channel.invokeMethod<String>('setAudioOutputRoute', {
+            'deviceId': deviceId,
+          }) ??
+          'auto';
+    } catch (_) {
+      return 'error';
+    }
+  }
+
+  Future<bool> openMediaOutputSwitcher() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('openMediaOutputSwitcher') ??
+          false;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> updateNowPlaying({
@@ -157,6 +243,11 @@ class AndroidAudioService {
     required bool isPlaying,
     required Duration position,
     required Duration duration,
+    String lyricLine = '',
+    bool globalLyricsEnabled = false,
+    String globalLyricMode = 'subtitle',
+    bool desktopLyricsEnabled = false,
+    bool desktopLyricsLocked = false,
   }) async {
     if (!Platform.isAndroid) return;
     try {
@@ -169,6 +260,11 @@ class AndroidAudioService {
         'isPlaying': isPlaying,
         'positionMs': position.inMilliseconds,
         'durationMs': duration.inMilliseconds,
+        'lyricLine': lyricLine,
+        'globalLyricsEnabled': globalLyricsEnabled,
+        'globalLyricMode': globalLyricMode,
+        'desktopLyricsEnabled': desktopLyricsEnabled,
+        'desktopLyricsLocked': desktopLyricsLocked,
       });
     } catch (_) {}
   }

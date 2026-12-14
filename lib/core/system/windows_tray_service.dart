@@ -49,6 +49,8 @@ class WindowsTrayService {
     required String tooltip,
     String songTitle = '',
     required bool isPlaying,
+    bool desktopLyricsVisible = false,
+    bool desktopLyricsLocked = false,
   }) async {
     if (!Platform.isWindows) return false;
     try {
@@ -56,6 +58,8 @@ class WindowsTrayService {
         'tooltip': tooltip,
         'songTitle': songTitle,
         'isPlaying': isPlaying,
+        'desktopLyricsVisible': desktopLyricsVisible,
+        'desktopLyricsLocked': desktopLyricsLocked,
       });
       return ok ?? false;
     } catch (_) {

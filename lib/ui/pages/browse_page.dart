@@ -10,6 +10,7 @@ import '../../theme/apple_music_theme.dart';
 import '../widgets/platform_account_menu.dart';
 import '../widgets/platform_badge.dart';
 import '../widgets/playlist_card.dart';
+import '../widgets/route_scroll_scope.dart';
 
 class BrowsePage extends ConsumerStatefulWidget {
   const BrowsePage({super.key});
@@ -43,6 +44,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
             ? lists.where((e) => e.platform == _platformFilter).toList()
             : lists;
         return ListView(
+          key: RouteStorageScope.scrollKey(context, 'browse'),
           padding: EdgeInsets.fromLTRB(
             hPad,
             isMobile ? 16 : 24,

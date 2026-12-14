@@ -10,6 +10,7 @@ import '../../providers/settings_provider.dart';
 import '../../theme/apple_music_theme.dart';
 import '../widgets/platform_badge.dart';
 import '../widgets/playlist_card.dart';
+import '../widgets/route_scroll_scope.dart';
 import '../widgets/song_context_menu.dart';
 import 'login_dialog.dart';
 
@@ -45,6 +46,7 @@ class CollectionGridPage extends ConsumerWidget {
     final hPad = responsiveHorizontalPadding(context);
 
     return ListView(
+      key: RouteStorageScope.scrollKey(context, 'collections'),
       padding: EdgeInsets.fromLTRB(
         hPad,
         canGoBack ? 10 : (isMobile ? 16 : 24),

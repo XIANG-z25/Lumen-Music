@@ -366,6 +366,7 @@ class SongItem {
   final int songType;
   final int mixSongId;
   final int fileId;
+  final bool isCloudTrack;
 
   const SongItem({
     required this.id,
@@ -382,6 +383,7 @@ class SongItem {
     this.songType = 0,
     this.mixSongId = 0,
     this.fileId = 0,
+    this.isCloudTrack = false,
   });
 
   bool get isLocal => localPath != null && localPath!.isNotEmpty;
@@ -419,6 +421,7 @@ class SongItem {
     int? songType,
     int? mixSongId,
     int? fileId,
+    bool? isCloudTrack,
   }) {
     return SongItem(
       id: id ?? this.id,
@@ -435,6 +438,7 @@ class SongItem {
       songType: songType ?? this.songType,
       mixSongId: mixSongId ?? this.mixSongId,
       fileId: fileId ?? this.fileId,
+      isCloudTrack: isCloudTrack ?? this.isCloudTrack,
     );
   }
 
@@ -448,6 +452,7 @@ class SongItem {
         if (songType != 0) 'songType': songType,
         if (mixSongId != 0) 'mixSongId': mixSongId,
         if (fileId != 0) 'fileId': fileId,
+        if (isCloudTrack) 'isCloudTrack': true,
         'ar': artists.map((a) => a.toJson()).toList(),
         'al': album.toJson(),
         'dt': duration.inMilliseconds,
@@ -479,6 +484,7 @@ class SongItem {
       songType: (json['songType'] as num?)?.toInt() ?? 0,
       mixSongId: (json['mixSongId'] as num?)?.toInt() ?? 0,
       fileId: (json['fileId'] as num?)?.toInt() ?? 0,
+      isCloudTrack: json['isCloudTrack'] == true,
     );
   }
 }
@@ -632,18 +638,22 @@ String _stripAudioExtension(String fileName) {
 
 class CloudSongItem {
   final SongItem song;
+  final MusicPlatform platform;
   final String fileName;
   final int fileSize;
   final int bitrate;
   final int addTimeMs;
+  final int kvId;
   final bool isMatched;
 
   const CloudSongItem({
     required this.song,
+    this.platform = MusicPlatform.netease,
     this.fileName = '',
     this.fileSize = 0,
     this.bitrate = 0,
     this.addTimeMs = 0,
+    this.kvId = 0,
     this.isMatched = true,
   });
 
@@ -738,7 +748,9 @@ class CloudSongItem {
         album: album,
         duration: Duration(milliseconds: durationMs),
         fee: 0,
+        isCloudTrack: true,
       ),
+      platform: MusicPlatform.netease,
       fileName: fileName,
       fileSize: _parseFlexibleInt(json['fileSize']),
       bitrate: _parseFlexibleInt(json['bitrate']),
@@ -746,15 +758,119 @@ class CloudSongItem {
       isMatched: simpleId > 0 && rawArtists.isNotEmpty,
     );
   }
+
+  factory CloudSongItem.fromKugouJson(Map<String, dynamic> json) {
+    final hash =
+        (json['hash'] ?? json['filehash'] ?? json['FileHash'] ?? '').toString().trim();
+    final rawFileName =
+        (json['name'] ?? json['filename'] ?? json['file_name'] ?? '').toString().trim();
+    final baseName = _stripAudioExtension(rawFileName).trim();
+
+    var title = (json['songname'] ?? json['audio_name'] ?? '').toString().trim();
+    var artistText =
+        (json['author_name'] ?? json['singername'] ?? json['artist'] ?? '').toString().trim();
+
+    if (title.isEmpty && baseName.isNotEmpty) {
+      if (baseName.contains(' - ')) {
+        final idx = baseName.indexOf(' - ');
+        if (artistText.isEmpty) {
+          artistText = baseName.substring(0, idx).trim();
+        }
+        title = baseName.substring(idx + 3).trim();
+      } else {
+        title = baseName;
+      }
+    }
+    if (title.isEmpty) title = '未知云盘歌曲';
+
+    final artists = <ArtistItem>[];
+    final authorId = _parseFlexibleInt(json['author_id']);
+    if (artistText.isNotEmpty && artistText != '未知') {
+      for (final part in artistText.split(RegExp(r'[/、,]'))) {
+        final trimmed = part.trim();
+        if (trimmed.isNotEmpty) {
+          artists.add(
+            ArtistItem(
+              id: artists.isEmpty ? authorId : 0,
+              sourceId: artists.isEmpty && authorId > 0 ? '$authorId' : null,
+              name: trimmed,
+              platform: MusicPlatform.kugou,
+            ),
+          );
+        }
+      }
+    }
+
+    final albumId = _parseFlexibleInt(json['album_id']);
+    final albumName = (json['album_name'] ?? '').toString().trim();
+    final rawCover = (json['img'] ??
+            json['sizable_cover'] ??
+            json['cover'] ??
+            json['album_img'] ??
+            '')
+        .toString()
+        .trim()
+        .replaceAll('{size}', '400')
+        .replaceFirst('http://', 'https://');
+
+    final kvId = _parseFlexibleInt(json['kv_id'] ?? json['fileid'] ?? json['id']);
+    final albumAudioId =
+        _parseFlexibleInt(json['album_audio_id'] ?? json['mixsongid']);
+    final audioId = _parseFlexibleInt(json['audio_id'] ?? json['audioid']);
+    final numericId = audioId > 0
+        ? audioId
+        : (albumAudioId > 0
+            ? albumAudioId
+            : (kvId > 0 ? kvId : (hash.isNotEmpty ? hash.hashCode.abs() : 0)));
+
+    final rawDur = _parseFlexibleInt(json['timelen'] ?? json['duration']);
+    final durMs = rawDur > 10000 ? rawDur : rawDur * 1000;
+    final rawAdd = _parseFlexibleInt(json['add_time'] ?? json['upload_time']);
+    final addMs = rawAdd > 0 && rawAdd < 1000000000000 ? rawAdd * 1000 : rawAdd;
+
+    return CloudSongItem(
+      song: SongItem(
+        id: numericId,
+        name: title,
+        artists: artists,
+        album: AlbumItem(
+          id: albumId,
+          sourceId: albumId > 0 ? '$albumId' : null,
+          name: albumName.isNotEmpty ? albumName : '酷狗云盘',
+          picUrl: rawCover,
+          artistName: artists.map((a) => a.name).join(' / '),
+          artists: artists,
+          platform: MusicPlatform.kugou,
+        ),
+        duration: Duration(milliseconds: durMs),
+        fee: 0,
+        platform: MusicPlatform.kugou,
+        sourceId: hash.isNotEmpty ? hash : '$kvId',
+        hash: hash,
+        mixSongId: albumAudioId,
+        fileId: kvId,
+        isCloudTrack: true,
+      ),
+      platform: MusicPlatform.kugou,
+      fileName: rawFileName.isNotEmpty ? rawFileName : title,
+      fileSize: _parseFlexibleInt(json['filesize'] ?? json['size']),
+      bitrate: _parseFlexibleInt(json['bitrate'] ?? json['bitRate']),
+      addTimeMs: addMs,
+      kvId: kvId,
+      isMatched: albumAudioId > 0 || audioId > 0,
+    );
+  }
 }
 
 class CloudDriveData {
+  final MusicPlatform platform;
   final int count;
   final int usedSizeBytes;
   final int maxSizeBytes;
   final List<CloudSongItem> items;
 
   const CloudDriveData({
+    this.platform = MusicPlatform.netease,
     this.count = 0,
     this.usedSizeBytes = 0,
     this.maxSizeBytes = 0,
@@ -770,6 +886,24 @@ class CloudDriveData {
   }
 }
 
+class HotSearchItem {
+  final String keyword;
+  final String description;
+  final int score;
+  final String coverUrl;
+  final String badgeLabel;
+  final MusicPlatform platform;
+
+  const HotSearchItem({
+    required this.keyword,
+    this.description = '',
+    this.score = 0,
+    this.coverUrl = '',
+    this.badgeLabel = '',
+    required this.platform,
+  });
+}
+
 String formatStorageBytes(int bytes) {
   if (bytes <= 0) return '0 B';
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -781,4 +915,62 @@ String formatStorageBytes(int bytes) {
   }
   final decimals = idx <= 1 ? 0 : (idx >= 3 ? 2 : 1);
   return '${value.toStringAsFixed(decimals)} ${units[idx]}';
+}
+
+enum AudioOutputKind {
+  auto,
+  speaker,
+  headphone,
+  bluetooth,
+  other;
+
+  static AudioOutputKind fromId(String? value) {
+    return switch (value?.trim().toLowerCase()) {
+      'speaker' => AudioOutputKind.speaker,
+      'headphone' => AudioOutputKind.headphone,
+      'bluetooth' => AudioOutputKind.bluetooth,
+      'other' => AudioOutputKind.other,
+      _ => AudioOutputKind.auto,
+    };
+  }
+
+  String get shortLabel => switch (this) {
+        AudioOutputKind.auto => '自动',
+        AudioOutputKind.speaker => '外放',
+        AudioOutputKind.headphone => '耳机',
+        AudioOutputKind.bluetooth => '蓝牙',
+        AudioOutputKind.other => '设备',
+      };
+}
+
+class AudioOutputDevice {
+  final String id;
+  final String name;
+  final AudioOutputKind kind;
+  final bool isConnected;
+  final bool isActive;
+
+  const AudioOutputDevice({
+    required this.id,
+    required this.name,
+    required this.kind,
+    this.isConnected = true,
+    this.isActive = false,
+  });
+
+  AudioOutputDevice copyWith({
+    String? id,
+    String? name,
+    AudioOutputKind? kind,
+    bool? isConnected,
+    bool? isActive,
+  }) {
+    return AudioOutputDevice(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      kind: kind ?? this.kind,
+      isConnected: isConnected ?? this.isConnected,
+      isActive: isActive ?? this.isActive,
+    );
+  }
 }

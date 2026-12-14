@@ -38,6 +38,10 @@ bool FlutterWindow::OnCreate() {
   system_channel_->Initialize(
       GetHandle(), flutter_controller_->engine()->messenger());
 
+  desktop_lyrics_ = std::make_unique<DesktopLyricsWindow>();
+  desktop_lyrics_->Initialize(
+      GetHandle(), flutter_controller_->engine()->messenger());
+
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
   });
@@ -52,6 +56,11 @@ bool FlutterWindow::OnCreate() {
 
 void FlutterWindow::OnDestroy() {
   SingleInstance::UntagWindow(GetHandle());
+
+  if (desktop_lyrics_) {
+    desktop_lyrics_->Dispose();
+    desktop_lyrics_.reset();
+  }
 
   if (system_channel_) {
     system_channel_->Dispose();

@@ -6,6 +6,7 @@
 
 #include <memory>
 
+#include "desktop_lyrics_window.h"
 #include "win32_window.h"
 #include "windows_system_channel.h"
 #include "windows_tray.h"
@@ -36,6 +37,9 @@ class FlutterWindow : public Win32Window {
 
   // Native Windows shell dialog & Explorer helper channel.
   std::unique_ptr<WindowsSystemChannel> system_channel_;
+
+  // Native Windows always-on-top Desktop Lyrics window.
+  std::unique_ptr<DesktopLyricsWindow> desktop_lyrics_;
 
   // Registered Win32 message used by secondary launches to focus this window.
   UINT activate_message_ = 0;

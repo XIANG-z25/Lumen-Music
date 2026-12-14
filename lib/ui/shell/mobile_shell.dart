@@ -12,6 +12,7 @@ import '../../providers/auth_provider.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/navigation_provider.dart';
 import '../../providers/player_provider.dart';
+import '../../providers/settings_provider.dart';
 import '../../theme/apple_music_theme.dart';
 import '../pages/artist_detail_page.dart';
 import '../pages/browse_page.dart';
@@ -27,8 +28,11 @@ import '../pages/recent_played_page.dart';
 import '../pages/search_page.dart';
 import '../pages/settings_page.dart';
 import '../pages/subscribed_collections_page.dart';
+import '../widgets/adaptive_blur.dart';
 import '../widgets/album_art.dart';
+import '../widgets/desktop_lyrics_customizer.dart';
 import '../widgets/queue_drawer.dart';
+import '../widgets/route_scroll_scope.dart';
 import '../widgets/smooth_page_switcher.dart';
 
 class MobileShell extends ConsumerStatefulWidget {
@@ -39,6 +43,8 @@ class MobileShell extends ConsumerStatefulWidget {
 }
 
 class _MobileShellState extends ConsumerState<MobileShell> {
+  final PageStorageBucket _pageStorageBucket = PageStorageBucket();
+
   @override
   void initState() {
     super.initState();
@@ -163,7 +169,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
   }
 
   Widget _buildMainContent(NavigationState nav) {
-    return switch (nav.section) {
+    final page = switch (nav.section) {
       AppSection.listenNow => const ListenNowPage(),
       AppSection.browse => const BrowsePage(),
       AppSection.search => SearchPage(query: nav.searchQuery),
@@ -186,6 +192,10 @@ class _MobileShellState extends ConsumerState<MobileShell> {
           ? ArtistDetailPage(target: nav.selectedArtistTarget!)
           : const MobileLibraryHomePage(),
     };
+    return RouteStorageScope(
+      routeKey: 'r${nav.routeId}',
+      child: page,
+    );
   }
 
   @override
@@ -201,6 +211,15 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         if (next != null && next != prev) {
           showAppToast(context, next);
           ref.read(playerProvider.notifier).clearError();
+        }
+      },
+    );
+
+    ref.listen<int>(
+      settingsProvider.select((s) => s.openDesktopLyricsCustomizerSeq),
+      (prev, next) {
+        if (prev != null && next != prev && mounted) {
+          unawaited(showDesktopLyricsCustomizerDialog(context));
         }
       },
     );
@@ -236,10 +255,13 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                 Expanded(
                   child: SafeArea(
                     bottom: false,
-                    child: SmoothPageSwitcher(
-                      pageKey: ValueKey<String>(nav.contentKey),
-                      transition: nav.transition,
-                      child: _buildMainContent(nav),
+                    child: PageStorage(
+                      bucket: _pageStorageBucket,
+                      child: SmoothPageSwitcher(
+                        pageKey: ValueKey<String>(nav.contentKey),
+                        transition: nav.transition,
+                        child: _buildMainContent(nav),
+                      ),
                     ),
                   ),
                 ),
@@ -310,14 +332,13 @@ class _MobileMiniPlayerBar extends ConsumerWidget {
     final isBuffering = ref.watch(playerProvider.select((s) => s.isBuffering));
     final loadingStatus =
         ref.watch(playerProvider.select((s) => s.loadingStatus));
-    final position = ref.watch(playerProvider.select((s) => s.position));
+    final inAppGlobalLyricBar =
+        ref.watch(settingsProvider.select((s) => s.enableInAppGlobalLyricBar));
+    final lyrics = ref.watch(playerProvider.select((s) => s.lyrics));
     final duration = ref.watch(playerProvider.select((s) => s.duration));
+    final playerNotifier = ref.read(playerProvider.notifier);
 
     if (song == null) return const SizedBox.shrink();
-
-    final progress = duration.inMilliseconds > 0
-        ? (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0)
-        : 0.0;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
@@ -345,8 +366,11 @@ class _MobileMiniPlayerBar extends ConsumerWidget {
           ),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(14),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+            child: AdaptiveFrostedBlur(
+              sigma: 24,
+              androidMaxSigma: 20,
+              fallbackColor:
+                  p.topBarBg.withValues(alpha: p.isDark ? 0.94 : 0.97),
               child: Container(
                 color: p.topBarBg.withValues(alpha: p.isDark ? 0.88 : 0.92),
                 child: Column(
@@ -378,16 +402,34 @@ class _MobileMiniPlayerBar extends ConsumerWidget {
                                   ),
                                 ),
                                 const SizedBox(height: 1),
-                                Text(
-                                  loadingStatus ?? song.artistNames,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    color: loadingStatus != null
-                                        ? p.accent
-                                        : p.textSecondary,
-                                  ),
+                                ValueListenableBuilder<int>(
+                                  valueListenable:
+                                      playerNotifier.activeLyricIndexNotifier,
+                                  builder: (context, idx, _) {
+                                    final lyricLine = (inAppGlobalLyricBar &&
+                                            lyrics.isNotEmpty &&
+                                            idx >= 0 &&
+                                            idx < lyrics.length)
+                                        ? lyrics[idx].text
+                                        : '';
+                                    final subtitleText = loadingStatus ??
+                                        (lyricLine.isNotEmpty
+                                            ? '♪ $lyricLine'
+                                            : song.artistNames);
+                                    final highlight = loadingStatus != null ||
+                                        lyricLine.isNotEmpty;
+                                    return Text(
+                                      subtitleText,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        color: highlight
+                                            ? p.accent
+                                            : p.textSecondary,
+                                      ),
+                                    );
+                                  },
                                 ),
                               ],
                             ),
@@ -422,17 +464,29 @@ class _MobileMiniPlayerBar extends ConsumerWidget {
                         ],
                       ),
                     ),
-                    SizedBox(
-                      height: 2,
-                      width: double.infinity,
-                      child: Stack(
-                        children: [
-                          Container(color: p.divider),
-                          FractionallySizedBox(
-                            widthFactor: progress,
-                            child: Container(color: p.accent),
-                          ),
-                        ],
+                    RepaintBoundary(
+                      child: ValueListenableBuilder<Duration>(
+                        valueListenable: playerNotifier.positionNotifier,
+                        builder: (context, position, _) {
+                          final progress = duration.inMilliseconds > 0
+                              ? (position.inMilliseconds /
+                                      duration.inMilliseconds)
+                                  .clamp(0.0, 1.0)
+                              : 0.0;
+                          return SizedBox(
+                            height: 2,
+                            width: double.infinity,
+                            child: Stack(
+                              children: [
+                                Container(color: p.divider),
+                                FractionallySizedBox(
+                                  widthFactor: progress,
+                                  child: Container(color: p.accent),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
                       ),
                     ),
                   ],
@@ -491,53 +545,54 @@ class _IosBottomTabBarState extends State<_IosBottomTabBar> {
       (icon: CupertinoIcons.search, label: '搜索'),
     ];
 
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-        child: Container(
-          decoration: BoxDecoration(
-            color: p.sidebarBg.withValues(alpha: p.isDark ? 0.88 : 0.94),
-            border: Border(top: BorderSide(color: p.divider)),
-          ),
-          child: SafeArea(
-            top: false,
-            child: SizedBox(
-              height: 56,
-              child: Row(
-                children: [
-                  for (var i = 0; i < items.length; i++)
-                    Expanded(
-                      child: InkWell(
-                        onTap: () => _handleTabTap(i),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              items[i].icon,
-                              size: 22,
+    return AdaptiveFrostedBlur(
+      sigma: 24,
+      androidMaxSigma: 20,
+      fallbackColor: p.sidebarBg.withValues(alpha: p.isDark ? 0.95 : 0.98),
+      child: Container(
+        decoration: BoxDecoration(
+          color: p.sidebarBg.withValues(alpha: p.isDark ? 0.88 : 0.94),
+          border: Border(top: BorderSide(color: p.divider)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: SizedBox(
+            height: 56,
+            child: Row(
+              children: [
+                for (var i = 0; i < items.length; i++)
+                  Expanded(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _handleTabTap(i),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            items[i].icon,
+                            size: 22,
+                            color: i == widget.currentIndex
+                                ? p.accent
+                                : p.textSecondary,
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            items[i].label,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: i == widget.currentIndex
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
                               color: i == widget.currentIndex
                                   ? p.accent
                                   : p.textSecondary,
                             ),
-                            const SizedBox(height: 3),
-                            Text(
-                              items[i].label,
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: i == widget.currentIndex
-                                    ? FontWeight.w600
-                                    : FontWeight.w400,
-                                color: i == widget.currentIndex
-                                    ? p.accent
-                                    : p.textSecondary,
-                              ),
-                            ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
-                ],
-              ),
+                  ),
+              ],
             ),
           ),
         ),

@@ -2,12 +2,19 @@ package com.lumenmusic.app
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
+import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -17,6 +24,7 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val MEDIA_CHANNEL = "com.lumenmusic/android_media"
         private const val SYSTEM_CHANNEL = "com.lumenmusic/android_system"
+        private const val DESKTOP_LYRICS_CHANNEL = "com.lumenmusic/desktop_lyrics"
         private const val REQ_AUDIO_PERMISSION = 4001
         private const val REQ_PICK_FOLDER = 4002
         private const val REQ_NOTIF_PERMISSION = 4003
@@ -27,6 +35,8 @@ class MainActivity : FlutterActivity() {
     private var pendingFolderResult: MethodChannel.Result? = null
     private var notifPermissionRequested = false
     private var pendingOpenNowPlaying = false
+    private var preferredOutputRoute: String = "auto"
+    private var audioDeviceCallback: Any? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -36,6 +46,7 @@ class MainActivity : FlutterActivity() {
             MEDIA_CHANNEL
         )
         AndroidPlaybackBridge.mediaChannel = mediaChannel
+        registerAudioDeviceWatcher()
         handleMediaLaunchIntent(intent)
         if (pendingOpenNowPlaying) {
             pendingOpenNowPlaying = false
@@ -60,6 +71,23 @@ class MainActivity : FlutterActivity() {
                             "durationMs",
                             (call.argument<Number>("durationMs")?.toLong()) ?: 0L
                         )
+                        putExtra("lyricLine", call.argument<String>("lyricLine") ?: "")
+                        putExtra(
+                            "globalLyricsEnabled",
+                            call.argument<Boolean>("globalLyricsEnabled") ?: false
+                        )
+                        putExtra(
+                            "globalLyricMode",
+                            call.argument<String>("globalLyricMode") ?: "subtitle"
+                        )
+                        putExtra(
+                            "desktopLyricsEnabled",
+                            call.argument<Boolean>("desktopLyricsEnabled") ?: false
+                        )
+                        putExtra(
+                            "desktopLyricsLocked",
+                            call.argument<Boolean>("desktopLyricsLocked") ?: false
+                        )
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         startForegroundService(intent)
@@ -67,6 +95,31 @@ class MainActivity : FlutterActivity() {
                         startService(intent)
                     }
                     result.success(null)
+                }
+                "requestAudioFocus" -> {
+                    val intent = Intent(this, MusicPlaybackService::class.java).apply {
+                        action = MusicPlaybackService.ACTION_REQUEST_FOCUS
+                    }
+                    startService(intent)
+                    result.success(null)
+                }
+                "abandonAudioFocus" -> {
+                    val intent = Intent(this, MusicPlaybackService::class.java).apply {
+                        action = MusicPlaybackService.ACTION_ABANDON_FOCUS
+                    }
+                    startService(intent)
+                    result.success(null)
+                }
+                "getAudioOutputDevices" -> {
+                    result.success(queryAudioOutputDevices())
+                }
+                "setAudioOutputRoute" -> {
+                    val deviceId = call.argument<String>("deviceId") ?: "auto"
+                    preferredOutputRoute = deviceId
+                    result.success(applyAndroidAudioOutputRoute(deviceId))
+                }
+                "openMediaOutputSwitcher" -> {
+                    result.success(openSystemMediaOutputSwitcher())
                 }
                 "stopService" -> {
                     val intent = Intent(this, MusicPlaybackService::class.java).apply {
@@ -91,6 +144,60 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        val lyricsChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            DESKTOP_LYRICS_CHANNEL
+        )
+        FloatingLyricsManager.channel = lyricsChannel
+        lyricsChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "hasOverlayPermission" -> {
+                    result.success(FloatingLyricsManager.hasOverlayPermission(this))
+                }
+                "requestOverlayPermission" -> {
+                    if (FloatingLyricsManager.hasOverlayPermission(this)) {
+                        result.success(true)
+                    } else {
+                        try {
+                            val intent = Intent(
+                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:$packageName")
+                            ).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(intent)
+                        } catch (_: Throwable) {
+                        }
+                        result.success(false)
+                    }
+                }
+                "setVisible" -> {
+                    val vis = call.argument<Boolean>("visible") ?: false
+                    FloatingLyricsManager.setVisible(this, vis)
+                    result.success(true)
+                }
+                "updateConfig" -> {
+                    val map = call.arguments as? Map<*, *>
+                    if (map != null) {
+                        FloatingLyricsManager.updateConfig(this, map)
+                    }
+                    result.success(true)
+                }
+                "updateLyricState" -> {
+                    val map = call.arguments as? Map<*, *>
+                    if (map != null) {
+                        FloatingLyricsManager.updateLyricState(map)
+                    }
+                    result.success(true)
+                }
+                "destroy" -> {
+                    FloatingLyricsManager.destroy()
+                    result.success(true)
+                }
+                else -> result.notImplemented()
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -112,9 +219,182 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        unregisterAudioDeviceWatcher()
         AndroidPlaybackBridge.mediaChannel = null
+        FloatingLyricsManager.channel = null
         ioExecutor.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun registerAudioDeviceWatcher() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || audioDeviceCallback != null) return
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val cb = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                AndroidPlaybackBridge.dispatchAction("audioDevicesChanged")
+            }
+
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                AndroidPlaybackBridge.dispatchAction("audioDevicesChanged")
+            }
+        }
+        am.registerAudioDeviceCallback(cb, Handler(Looper.getMainLooper()))
+        audioDeviceCallback = cb
+    }
+
+    private fun unregisterAudioDeviceWatcher() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val cb = audioDeviceCallback as? AudioDeviceCallback ?: return
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        am.unregisterAudioDeviceCallback(cb)
+        audioDeviceCallback = null
+    }
+
+    private fun queryAudioOutputDevices(): List<Map<String, Any>> {
+        val list = ArrayList<Map<String, Any>>()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            list.add(
+                mapOf(
+                    "id" to "auto",
+                    "name" to "自动（跟随系统）",
+                    "kind" to "auto",
+                    "connected" to true,
+                    "active" to true
+                )
+            )
+            return list
+        }
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        val externalDevices = ArrayList<Map<String, Any>>()
+        val seenKeys = HashSet<String>()
+        var hasBt = false
+        var hasWired = false
+
+        for (dev in outputs) {
+            val kind = when (dev.type) {
+                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                AudioDeviceInfo.TYPE_BLE_HEADSET,
+                AudioDeviceInfo.TYPE_BLE_SPEAKER,
+                AudioDeviceInfo.TYPE_HEARING_AID -> {
+                    hasBt = true
+                    "bluetooth"
+                }
+                AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                AudioDeviceInfo.TYPE_USB_HEADSET,
+                AudioDeviceInfo.TYPE_USB_DEVICE -> {
+                    hasWired = true
+                    "headphone"
+                }
+                else -> null
+            } ?: continue
+            val rawName = dev.productName?.toString()?.trim().orEmpty()
+            val label = when {
+                rawName.isNotEmpty() && kind == "bluetooth" -> "$rawName（蓝牙耳机）"
+                rawName.isNotEmpty() -> "$rawName（有线耳机）"
+                kind == "bluetooth" -> "蓝牙耳机"
+                else -> "有线耳机"
+            }
+            val dedupeKey = "$kind:$label"
+            if (!seenKeys.add(dedupeKey)) continue
+            externalDevices.add(
+                mapOf(
+                    "id" to "device:${dev.id}",
+                    "name" to label,
+                    "kind" to kind,
+                    "connected" to true,
+                    "active" to (preferredOutputRoute == "device:${dev.id}" ||
+                        (preferredOutputRoute == "auto" &&
+                            ((kind == "bluetooth" && hasBt) || (kind == "headphone" && !hasBt && hasWired))))
+                )
+            )
+        }
+
+        val actualActiveKind = when {
+            hasBt -> "bluetooth"
+            hasWired -> "headphone"
+            else -> "speaker"
+        }
+
+        list.add(
+            mapOf(
+                "id" to "auto",
+                "name" to "自动（跟随系统切换）",
+                "kind" to "auto",
+                "connected" to true,
+                "active" to (preferredOutputRoute == "auto")
+            )
+        )
+        list.add(
+            mapOf(
+                "id" to "speaker",
+                "name" to "手机扬声器（外放）",
+                "kind" to "speaker",
+                "connected" to true,
+                "active" to (preferredOutputRoute == "speaker" ||
+                    (preferredOutputRoute == "auto" && actualActiveKind == "speaker"))
+            )
+        )
+        if (externalDevices.isNotEmpty()) {
+            list.addAll(externalDevices)
+        } else {
+            list.add(
+                mapOf(
+                    "id" to "headphone_disconnected",
+                    "name" to "耳机（未检测到有线或蓝牙耳机）",
+                    "kind" to "headphone",
+                    "connected" to false,
+                    "active" to false
+                )
+            )
+        }
+        return list
+    }
+
+    private fun applyAndroidAudioOutputRoute(deviceId: String): String {
+        if (deviceId == "auto") {
+            return "auto"
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            val hasExternal = outputs.any {
+                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                    it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
+                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                    it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                    it.type == AudioDeviceInfo.TYPE_USB_DEVICE
+            }
+            if (!hasExternal && deviceId == "speaker") {
+                return "already_speaker"
+            }
+            if (!hasExternal && deviceId.startsWith("headphone")) {
+                return "no_headphone"
+            }
+        }
+        openSystemMediaOutputSwitcher()
+        return "opened_switcher"
+    }
+
+    private fun openSystemMediaOutputSwitcher(): Boolean {
+        return try {
+            val intent = Intent("com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG").apply {
+                setPackage("com.android.systemui")
+                putExtra("package_name", packageName)
+                AndroidPlaybackBridge.mediaSessionToken?.let { token ->
+                    putExtra("key_media_session_token", token)
+                }
+            }
+            sendBroadcast(intent)
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, 0, AudioManager.FLAG_SHOW_UI)
+            true
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun ensureNotificationPermissionOnce() {

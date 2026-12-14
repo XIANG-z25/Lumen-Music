@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 
 import 'package:ffi/ffi.dart';
+
+import '../../models/music_models.dart';
 
 typedef _MpvCreateNative = Pointer<Void> Function();
 typedef _MpvCreateDart = Pointer<Void> Function();
@@ -216,6 +219,105 @@ class WindowsMpvPlayer {
   void setVolume(double volume) {
     _volume = volume.clamp(0.0, 1.0);
     _setProperty('volume', (_volume * 100).round().toString());
+  }
+
+  static AudioOutputKind classifyDeviceKind(String id, String desc) {
+    if (id == 'auto') return AudioOutputKind.auto;
+    final lower = '$id $desc'.toLowerCase();
+    if (lower.contains('bluetooth') ||
+        lower.contains('蓝牙') ||
+        lower.contains('a2dp') ||
+        lower.contains('bth') ||
+        lower.contains('airpods') ||
+        lower.contains('buds') ||
+        lower.contains('freebuds') ||
+        lower.contains('hands-free')) {
+      return AudioOutputKind.bluetooth;
+    }
+    if (lower.contains('headphone') ||
+        lower.contains('headset') ||
+        lower.contains('earphone') ||
+        lower.contains('耳机') ||
+        lower.contains('耳麦')) {
+      return AudioOutputKind.headphone;
+    }
+    if (lower.contains('speaker') ||
+        lower.contains('扬声器') ||
+        lower.contains('realtek') ||
+        lower.contains('hdmi') ||
+        lower.contains('display')) {
+      return AudioOutputKind.speaker;
+    }
+    return AudioOutputKind.other;
+  }
+
+  List<AudioOutputDevice> getAudioOutputDevices() {
+    final currentId = (_getProperty('audio-device') ?? 'auto').trim();
+    final raw = _getProperty('audio-device-list');
+    final devices = <AudioOutputDevice>[];
+    var hasAuto = false;
+
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          for (final item in decoded) {
+            if (item is! Map) continue;
+            final id = (item['name'] ?? '').toString().trim();
+            if (id.isEmpty) continue;
+            final rawDesc = (item['description'] ?? '').toString().trim();
+            if (id == 'auto') {
+              hasAuto = true;
+              devices.add(
+                AudioOutputDevice(
+                  id: 'auto',
+                  name: '自动（跟随系统默认）',
+                  kind: AudioOutputKind.auto,
+                  isActive: currentId.isEmpty || currentId == 'auto',
+                ),
+              );
+              continue;
+            }
+            // Prefer WASAPI devices over legacy WinMM duplicate entries on Windows
+            if (id.startsWith('winmm/')) continue;
+            final label = rawDesc.isNotEmpty ? rawDesc : id;
+            devices.add(
+              AudioOutputDevice(
+                id: id,
+                name: label,
+                kind: classifyDeviceKind(id, label),
+                isActive: id == currentId,
+              ),
+            );
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (!hasAuto) {
+      devices.insert(
+        0,
+        AudioOutputDevice(
+          id: 'auto',
+          name: '自动（跟随系统默认）',
+          kind: AudioOutputKind.auto,
+          isActive: currentId.isEmpty || currentId == 'auto',
+        ),
+      );
+    }
+    return devices;
+  }
+
+  String getCurrentAudioOutputId() {
+    final current = (_getProperty('audio-device') ?? 'auto').trim();
+    return current.isEmpty ? 'auto' : current;
+  }
+
+  bool setAudioOutputDevice(String deviceId) {
+    if (_ctx == nullptr) return false;
+    final target = deviceId.trim().isEmpty ? 'auto' : deviceId.trim();
+    _setProperty('audio-device', target);
+    return true;
   }
 
   void _startPolling() {

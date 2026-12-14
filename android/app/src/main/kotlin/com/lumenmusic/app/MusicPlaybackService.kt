@@ -10,10 +10,14 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -26,6 +30,8 @@ object AndroidPlaybackBridge {
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile
     var mediaChannel: MethodChannel? = null
+    @Volatile
+    var mediaSessionToken: MediaSession.Token? = null
 
     fun dispatchAction(method: String, arg: Any? = null) {
         val ch = mediaChannel ?: return
@@ -41,15 +47,58 @@ class MusicPlaybackService : Service() {
         const val ACTION_PLAY_PAUSE = "com.lumenmusic.action.PLAY_PAUSE"
         const val ACTION_PREV = "com.lumenmusic.action.PREV"
         const val ACTION_NEXT = "com.lumenmusic.action.NEXT"
+        const val ACTION_UNLOCK_LYRICS = "com.lumenmusic.action.UNLOCK_LYRICS"
+        const val ACTION_TOGGLE_DESKTOP_LYRICS = "com.lumenmusic.action.TOGGLE_DESKTOP_LYRICS"
+        const val ACTION_REQUEST_FOCUS = "com.lumenmusic.action.REQUEST_FOCUS"
+        const val ACTION_ABANDON_FOCUS = "com.lumenmusic.action.ABANDON_FOCUS"
         const val ACTION_STOP = "com.lumenmusic.action.STOP"
         const val EXTRA_FROM_MEDIA_SESSION = "from_media_session"
 
+        private const val CUSTOM_ACTION_TOGGLE_LYRICS = "com.lumenmusic.custom.TOGGLE_DESKTOP_LYRICS"
+        private const val CUSTOM_ACTION_UNLOCK_LYRICS = "com.lumenmusic.custom.UNLOCK_DESKTOP_LYRICS"
         private const val CHANNEL_ID = "lumen_music_playback"
         private const val NOTIFICATION_ID = 202612
     }
 
     private var mediaSession: MediaSession? = null
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val audioManager by lazy {
+        getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    }
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var hasAudioFocus: Boolean = false
+    private var pausedByTransientFocusLoss: Boolean = false
+
+    private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                hasAudioFocus = true
+                AndroidPlaybackBridge.dispatchAction("audioFocusDuck", false)
+                if (pausedByTransientFocusLoss) {
+                    pausedByTransientFocusLoss = false
+                    AndroidPlaybackBridge.dispatchAction("play")
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                AndroidPlaybackBridge.dispatchAction("audioFocusDuck", true)
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                pausedByTransientFocusLoss = isPlaying
+                hasAudioFocus = false
+                if (isPlaying) {
+                    AndroidPlaybackBridge.dispatchAction("pause")
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                pausedByTransientFocusLoss = false
+                hasAudioFocus = false
+                if (isPlaying) {
+                    AndroidPlaybackBridge.dispatchAction("pause")
+                }
+                abandonMediaAudioFocus()
+            }
+        }
+    }
 
     private var currentTitle: String = "Lumen Music"
     private var currentArtist: String = ""
@@ -60,6 +109,11 @@ class MusicPlaybackService : Service() {
     private var isPlaying: Boolean = false
     private var positionMs: Long = 0L
     private var durationMs: Long = 0L
+    private var currentLyricLine: String = ""
+    private var globalLyricsEnabled: Boolean = false
+    private var globalLyricMode: String = "subtitle"
+    private var desktopLyricsEnabled: Boolean = false
+    private var desktopLyricsLocked: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
@@ -73,10 +127,12 @@ class MusicPlaybackService : Service() {
             setSessionActivity(buildContentPendingIntent())
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() {
+                    requestMediaAudioFocus()
                     AndroidPlaybackBridge.dispatchAction("play")
                 }
 
                 override fun onPause() {
+                    pausedByTransientFocusLoss = false
                     AndroidPlaybackBridge.dispatchAction("pause")
                 }
 
@@ -91,8 +147,16 @@ class MusicPlaybackService : Service() {
                 override fun onSeekTo(pos: Long) {
                     AndroidPlaybackBridge.dispatchAction("seekTo", pos)
                 }
+
+                override fun onCustomAction(action: String, extras: Bundle?) {
+                    when (action) {
+                        CUSTOM_ACTION_TOGGLE_LYRICS -> toggleDesktopLyricsFromSystem()
+                        CUSTOM_ACTION_UNLOCK_LYRICS -> unlockDesktopLyricsFromSystem()
+                    }
+                }
             })
             isActive = true
+            AndroidPlaybackBridge.mediaSessionToken = sessionToken
         }
     }
 
@@ -101,7 +165,19 @@ class MusicPlaybackService : Service() {
             ACTION_PLAY_PAUSE -> AndroidPlaybackBridge.dispatchAction("togglePlayPause")
             ACTION_PREV -> AndroidPlaybackBridge.dispatchAction("previous")
             ACTION_NEXT -> AndroidPlaybackBridge.dispatchAction("next")
+            ACTION_UNLOCK_LYRICS -> unlockDesktopLyricsFromSystem()
+            ACTION_TOGGLE_DESKTOP_LYRICS -> toggleDesktopLyricsFromSystem()
+            ACTION_REQUEST_FOCUS -> {
+                requestMediaAudioFocus()
+            }
+            ACTION_ABANDON_FOCUS -> {
+                pausedByTransientFocusLoss = false
+                abandonMediaAudioFocus()
+            }
             ACTION_STOP -> {
+                pausedByTransientFocusLoss = false
+                abandonMediaAudioFocus()
+                FloatingLyricsManager.destroy()
                 stopForegroundCompat()
                 stopSelf()
                 return START_NOT_STICKY
@@ -111,9 +187,21 @@ class MusicPlaybackService : Service() {
                 currentArtist = intent.getStringExtra("artist") ?: ""
                 currentAlbum = intent.getStringExtra("album") ?: ""
                 val coverUrl = intent.getStringExtra("coverUrl") ?: ""
+                val wasPlaying = isPlaying
                 isPlaying = intent.getBooleanExtra("isPlaying", false)
+                if (isPlaying) {
+                    pausedByTransientFocusLoss = false
+                    if (!wasPlaying || !hasAudioFocus) {
+                        requestMediaAudioFocus()
+                    }
+                }
                 positionMs = intent.getLongExtra("positionMs", 0L)
                 durationMs = intent.getLongExtra("durationMs", 0L)
+                currentLyricLine = intent.getStringExtra("lyricLine") ?: ""
+                globalLyricsEnabled = intent.getBooleanExtra("globalLyricsEnabled", false)
+                globalLyricMode = intent.getStringExtra("globalLyricMode") ?: "subtitle"
+                desktopLyricsEnabled = intent.getBooleanExtra("desktopLyricsEnabled", false)
+                desktopLyricsLocked = intent.getBooleanExtra("desktopLyricsLocked", false)
 
                 updateSessionMetadataAndState()
                 refreshForegroundNotification()
@@ -133,11 +221,52 @@ class MusicPlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        pausedByTransientFocusLoss = false
+        abandonMediaAudioFocus()
         mediaSession?.isActive = false
+        AndroidPlaybackBridge.mediaSessionToken = null
         mediaSession?.release()
         mediaSession = null
         ioExecutor.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun requestMediaAudioFocus(): Boolean {
+        if (hasAudioFocus) return true
+        val res = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build()
+            val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(attrs)
+                .setAcceptsDelayedFocusGain(true)
+                .setWillPauseWhenDucked(false)
+                .setOnAudioFocusChangeListener(focusChangeListener)
+                .build()
+                .also { audioFocusRequest = it }
+            audioManager.requestAudioFocus(req)
+        } else {
+            @Suppress("DEPRECATION")
+            audioManager.requestAudioFocus(
+                focusChangeListener,
+                AudioManager.STREAM_MUSIC,
+                AudioManager.AUDIOFOCUS_GAIN
+            )
+        }
+        hasAudioFocus = res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        return hasAudioFocus
+    }
+
+    private fun abandonMediaAudioFocus() {
+        if (!hasAudioFocus && audioFocusRequest == null) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+        } else {
+            @Suppress("DEPRECATION")
+            audioManager.abandonAudioFocus(focusChangeListener)
+        }
+        hasAudioFocus = false
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -176,11 +305,25 @@ class MusicPlaybackService : Service() {
 
     private fun updateSessionMetadataAndState() {
         val session = mediaSession ?: return
+        val hasGlobalLyric = globalLyricsEnabled && currentLyricLine.isNotEmpty()
+        val isTitlePriority = hasGlobalLyric && globalLyricMode == "titlePriority"
+        val displayTitle = if (isTitlePriority) "♪ $currentLyricLine" else currentTitle
+        val displayArtist = if (isTitlePriority) {
+            if (currentArtist.isNotEmpty()) "$currentTitle · $currentArtist" else currentTitle
+        } else {
+            currentArtist
+        }
         val metaBuilder = MediaMetadata.Builder()
-            .putString(MediaMetadata.METADATA_KEY_TITLE, currentTitle)
-            .putString(MediaMetadata.METADATA_KEY_ARTIST, currentArtist)
-            .putString(MediaMetadata.METADATA_KEY_ALBUM, currentAlbum)
+            .putString(MediaMetadata.METADATA_KEY_TITLE, displayTitle)
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, displayArtist)
+            .putString(
+                MediaMetadata.METADATA_KEY_ALBUM,
+                if (hasGlobalLyric && !isTitlePriority) "♪ $currentLyricLine" else currentAlbum
+            )
             .putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs.coerceAtLeast(0L))
+        if (hasGlobalLyric && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            metaBuilder.putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, "♪ $currentLyricLine")
+        }
         if (cachedBitmapUrl == currentCoverUrl && cachedBitmap != null) {
             metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, cachedBitmap)
         }
@@ -197,11 +340,55 @@ class MusicPlaybackService : Service() {
         } else {
             PlaybackState.STATE_PAUSED
         }
-        val playbackState = PlaybackState.Builder()
+        val stateBuilder = PlaybackState.Builder()
             .setActions(actions)
             .setState(stateCode, positionMs.coerceAtLeast(0L), if (isPlaying) 1.0f else 0.0f)
-            .build()
-        session.setPlaybackState(playbackState)
+            .addCustomAction(
+                PlaybackState.CustomAction.Builder(
+                    CUSTOM_ACTION_TOGGLE_LYRICS,
+                    if (desktopLyricsEnabled) "关闭桌面歌词" else "开启桌面歌词",
+                    if (desktopLyricsEnabled) R.drawable.ic_lyrics_on else R.drawable.ic_lyrics_off
+                ).build()
+            )
+        if (desktopLyricsLocked) {
+            stateBuilder.addCustomAction(
+                PlaybackState.CustomAction.Builder(
+                    CUSTOM_ACTION_UNLOCK_LYRICS,
+                    "解锁桌面歌词",
+                    R.drawable.ic_lyrics_unlock
+                ).build()
+            )
+        }
+        session.setPlaybackState(stateBuilder.build())
+    }
+
+    private fun unlockDesktopLyricsFromSystem() {
+        desktopLyricsLocked = false
+        FloatingLyricsManager.setLocked(false)
+        AndroidPlaybackBridge.dispatchAction("unlockDesktopLyrics")
+        updateSessionMetadataAndState()
+        refreshForegroundNotification()
+    }
+
+    private fun toggleDesktopLyricsFromSystem() {
+        if (desktopLyricsEnabled) {
+            desktopLyricsEnabled = false
+            desktopLyricsLocked = false
+            FloatingLyricsManager.setVisible(this, false)
+            AndroidPlaybackBridge.dispatchAction("setDesktopLyricsEnabled", false)
+            updateSessionMetadataAndState()
+            refreshForegroundNotification()
+        } else {
+            if (FloatingLyricsManager.hasOverlayPermission(this)) {
+                desktopLyricsEnabled = true
+                FloatingLyricsManager.setVisible(this, true)
+                AndroidPlaybackBridge.dispatchAction("setDesktopLyricsEnabled", true)
+                updateSessionMetadataAndState()
+                refreshForegroundNotification()
+            } else {
+                AndroidPlaybackBridge.dispatchAction("setDesktopLyricsEnabled", true)
+            }
+        }
     }
 
     private fun buildServicePendingIntent(action: String, requestCode: Int): PendingIntent {
@@ -250,11 +437,31 @@ class MusicPlaybackService : Service() {
             buildServicePendingIntent(ACTION_NEXT, 3)
         ).build()
 
+        val toggleLyricsAction = Notification.Action.Builder(
+            if (desktopLyricsEnabled) R.drawable.ic_lyrics_on else R.drawable.ic_lyrics_off,
+            if (desktopLyricsEnabled) "关闭歌词" else "桌面歌词",
+            buildServicePendingIntent(ACTION_TOGGLE_DESKTOP_LYRICS, 5)
+        ).build()
+
+        val hasGlobalLyric = globalLyricsEnabled && isPlaying && currentLyricLine.isNotEmpty()
+        val isTitlePriority = hasGlobalLyric && globalLyricMode == "titlePriority"
+        val notifTitle = if (isTitlePriority) "♪ $currentLyricLine" else currentTitle
+        val notifText = when {
+            isTitlePriority -> if (currentArtist.isNotEmpty()) "$currentTitle · $currentArtist" else currentTitle
+            hasGlobalLyric -> "♪ $currentLyricLine"
+            else -> currentArtist.ifEmpty { "Lumen Music" }
+        }
+        val notifSub = when {
+            hasGlobalLyric && !isTitlePriority -> currentArtist.ifEmpty { currentAlbum }.ifEmpty { null }
+            else -> currentAlbum.ifEmpty { null }
+        }
+
         builder
             .setSmallIcon(applicationInfo.icon)
-            .setContentTitle(currentTitle)
-            .setContentText(currentArtist.ifEmpty { "Lumen Music" })
-            .setSubText(currentAlbum.ifEmpty { null })
+            .setContentTitle(notifTitle)
+            .setContentText(notifText)
+            .setSubText(notifSub)
+            .setTicker(if (hasGlobalLyric) currentLyricLine else null)
             .setContentIntent(buildContentPendingIntent())
             .setOngoing(isPlaying)
             .setOnlyAlertOnce(true)
@@ -263,11 +470,20 @@ class MusicPlaybackService : Service() {
             .addAction(prevAction)
             .addAction(playPauseAction)
             .addAction(nextAction)
-            .setStyle(
-                Notification.MediaStyle()
-                    .setMediaSession(session.sessionToken)
-                    .setShowActionsInCompactView(0, 1, 2)
-            )
+            .addAction(toggleLyricsAction)
+        if (desktopLyricsLocked) {
+            val unlockAction = Notification.Action.Builder(
+                R.drawable.ic_lyrics_unlock,
+                "解锁歌词",
+                buildServicePendingIntent(ACTION_UNLOCK_LYRICS, 4)
+            ).build()
+            builder.addAction(unlockAction)
+        }
+        builder.setStyle(
+            Notification.MediaStyle()
+                .setMediaSession(session.sessionToken)
+                .setShowActionsInCompactView(0, 1, 2)
+        )
 
         if (cachedBitmapUrl == currentCoverUrl && cachedBitmap != null) {
             builder.setLargeIcon(cachedBitmap)

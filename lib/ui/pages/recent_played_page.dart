@@ -14,6 +14,7 @@ import '../../providers/settings_provider.dart';
 import '../../theme/apple_music_theme.dart';
 import '../widgets/platform_account_menu.dart';
 import '../widgets/platform_badge.dart';
+import '../widgets/route_scroll_scope.dart';
 import '../widgets/song_context_menu.dart';
 import '../widgets/song_row.dart';
 
@@ -64,6 +65,7 @@ class RecentPlayedPage extends ConsumerWidget {
     final hPad = responsiveHorizontalPadding(context);
 
     return CustomScrollView(
+      key: RouteStorageScope.scrollKey(context, 'recent'),
       slivers: [
         SliverToBoxAdapter(
           child: Padding(

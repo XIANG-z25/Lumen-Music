@@ -56,6 +56,196 @@ enum CloseButtonBehavior {
   }
 }
 
+enum DesktopLyricAlign {
+  left('left', '居左'),
+  center('center', '居中'),
+  right('right', '居右');
+
+  final String id;
+  final String label;
+  const DesktopLyricAlign(this.id, this.label);
+
+  static DesktopLyricAlign fromId(String? id) {
+    return DesktopLyricAlign.values.firstWhere(
+      (e) => e.id == id,
+      orElse: () => DesktopLyricAlign.center,
+    );
+  }
+}
+
+enum GlobalStatusLyricMode {
+  subtitle('subtitle', '副标题显示歌词'),
+  titlePriority('titlePriority', '标题优先歌词（适配灵动岛）');
+
+  final String id;
+  final String label;
+  const GlobalStatusLyricMode(this.id, this.label);
+
+  static GlobalStatusLyricMode fromId(String? id) {
+    return GlobalStatusLyricMode.values.firstWhere(
+      (e) => e.id == id,
+      orElse: () => GlobalStatusLyricMode.subtitle,
+    );
+  }
+}
+
+class DesktopLyricsConfig {
+  final bool enabled;
+  final bool locked;
+  final bool twoLineMode;
+  final bool showTranslation;
+  final bool karaokeHighlight;
+  final double fontSize;
+  final int fontWeight; // 400..800
+  final String fontFamily;
+  final int activeColorValue;
+  final int inactiveColorValue;
+  final int strokeColorValue;
+  final double strokeWidth;
+  final int backgroundColorValue;
+  final double backgroundOpacity;
+  final double cornerRadius;
+  final DesktopLyricAlign textAlign;
+  final double windowWidth;
+  final double windowHeight;
+  final double? windowX;
+  final double? windowY;
+
+  const DesktopLyricsConfig({
+    this.enabled = false,
+    this.locked = false,
+    this.twoLineMode = true,
+    this.showTranslation = true,
+    this.karaokeHighlight = true,
+    this.fontSize = 26.0,
+    this.fontWeight = 700,
+    this.fontFamily = '',
+    this.activeColorValue = 0xFFFA243C,
+    this.inactiveColorValue = 0xFFF2F2F7,
+    this.strokeColorValue = 0xE6000000,
+    this.strokeWidth = 1.6,
+    this.backgroundColorValue = 0xFF141418,
+    this.backgroundOpacity = 0.42,
+    this.cornerRadius = 14.0,
+    this.textAlign = DesktopLyricAlign.center,
+    this.windowWidth = 760.0,
+    this.windowHeight = 114.0,
+    this.windowX,
+    this.windowY,
+  });
+
+  Color get activeColor => Color(activeColorValue);
+  Color get inactiveColor => Color(inactiveColorValue);
+  Color get strokeColor => Color(strokeColorValue);
+  Color get backgroundColor => Color(backgroundColorValue);
+
+  DesktopLyricsConfig copyWith({
+    bool? enabled,
+    bool? locked,
+    bool? twoLineMode,
+    bool? showTranslation,
+    bool? karaokeHighlight,
+    double? fontSize,
+    int? fontWeight,
+    String? fontFamily,
+    int? activeColorValue,
+    int? inactiveColorValue,
+    int? strokeColorValue,
+    double? strokeWidth,
+    int? backgroundColorValue,
+    double? backgroundOpacity,
+    double? cornerRadius,
+    DesktopLyricAlign? textAlign,
+    double? windowWidth,
+    double? windowHeight,
+    double? windowX,
+    double? windowY,
+    bool clearPosition = false,
+  }) {
+    return DesktopLyricsConfig(
+      enabled: enabled ?? this.enabled,
+      locked: locked ?? this.locked,
+      twoLineMode: twoLineMode ?? this.twoLineMode,
+      showTranslation: showTranslation ?? this.showTranslation,
+      karaokeHighlight: karaokeHighlight ?? this.karaokeHighlight,
+      fontSize: (fontSize ?? this.fontSize).clamp(14.0, 52.0),
+      fontWeight: (fontWeight ?? this.fontWeight).clamp(400, 800),
+      fontFamily: fontFamily ?? this.fontFamily,
+      activeColorValue: activeColorValue ?? this.activeColorValue,
+      inactiveColorValue: inactiveColorValue ?? this.inactiveColorValue,
+      strokeColorValue: strokeColorValue ?? this.strokeColorValue,
+      strokeWidth: (strokeWidth ?? this.strokeWidth).clamp(0.0, 4.5),
+      backgroundColorValue: backgroundColorValue ?? this.backgroundColorValue,
+      backgroundOpacity:
+          (backgroundOpacity ?? this.backgroundOpacity).clamp(0.0, 0.92),
+      cornerRadius: (cornerRadius ?? this.cornerRadius).clamp(0.0, 28.0),
+      textAlign: textAlign ?? this.textAlign,
+      windowWidth: (windowWidth ?? this.windowWidth).clamp(420.0, 1280.0),
+      windowHeight: (windowHeight ?? this.windowHeight).clamp(72.0, 240.0),
+      windowX: clearPosition ? null : (windowX ?? this.windowX),
+      windowY: clearPosition ? null : (windowY ?? this.windowY),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'enabled': enabled,
+        'locked': locked,
+        'twoLineMode': twoLineMode,
+        'showTranslation': showTranslation,
+        'karaokeHighlight': karaokeHighlight,
+        'fontSize': fontSize,
+        'fontWeight': fontWeight,
+        'fontFamily': fontFamily,
+        'activeColorValue': activeColorValue,
+        'inactiveColorValue': inactiveColorValue,
+        'strokeColorValue': strokeColorValue,
+        'strokeWidth': strokeWidth,
+        'backgroundColorValue': backgroundColorValue,
+        'backgroundOpacity': backgroundOpacity,
+        'cornerRadius': cornerRadius,
+        'textAlign': textAlign.id,
+        'windowWidth': windowWidth,
+        'windowHeight': windowHeight,
+        if (windowX != null) 'windowX': windowX,
+        if (windowY != null) 'windowY': windowY,
+      };
+
+  factory DesktopLyricsConfig.fromJson(Map<String, dynamic> json) {
+    return DesktopLyricsConfig(
+      enabled: json['enabled'] == true,
+      locked: json['locked'] == true,
+      twoLineMode: json['twoLineMode'] != false,
+      showTranslation: json['showTranslation'] != false,
+      karaokeHighlight: json['karaokeHighlight'] != false,
+      fontSize: ((json['fontSize'] as num?)?.toDouble() ?? 26.0).clamp(14.0, 52.0),
+      fontWeight: ((json['fontWeight'] as num?)?.toInt() ?? 700).clamp(400, 800),
+      fontFamily: json['fontFamily']?.toString() ?? '',
+      activeColorValue:
+          (json['activeColorValue'] as num?)?.toInt() ?? 0xFFFA243C,
+      inactiveColorValue:
+          (json['inactiveColorValue'] as num?)?.toInt() ?? 0xFFF2F2F7,
+      strokeColorValue:
+          (json['strokeColorValue'] as num?)?.toInt() ?? 0xE6000000,
+      strokeWidth:
+          ((json['strokeWidth'] as num?)?.toDouble() ?? 1.6).clamp(0.0, 4.5),
+      backgroundColorValue:
+          (json['backgroundColorValue'] as num?)?.toInt() ?? 0xFF141418,
+      backgroundOpacity:
+          ((json['backgroundOpacity'] as num?)?.toDouble() ?? 0.42)
+              .clamp(0.0, 0.92),
+      cornerRadius:
+          ((json['cornerRadius'] as num?)?.toDouble() ?? 14.0).clamp(0.0, 28.0),
+      textAlign: DesktopLyricAlign.fromId(json['textAlign']?.toString()),
+      windowWidth:
+          ((json['windowWidth'] as num?)?.toDouble() ?? 760.0).clamp(420.0, 1280.0),
+      windowHeight:
+          ((json['windowHeight'] as num?)?.toDouble() ?? 114.0).clamp(72.0, 240.0),
+      windowX: (json['windowX'] as num?)?.toDouble(),
+      windowY: (json['windowY'] as num?)?.toDouble(),
+    );
+  }
+}
+
 enum ShortcutAction {
   playPause('playPause', '播放 / 暂停'),
   previous('previous', '上一首'),
@@ -63,7 +253,8 @@ enum ShortcutAction {
   volumeUp('volumeUp', '增大音量'),
   volumeDown('volumeDown', '减小音量'),
   toggleMute('toggleMute', '静音 / 取消静音'),
-  toggleLyrics('toggleLyrics', '展开 / 收起歌词'),
+  toggleLyrics('toggleLyrics', '展开 / 收起全屏歌词'),
+  toggleDesktopLyrics('toggleDesktopLyrics', '显示 / 隐藏桌面歌词'),
   toggleLike('toggleLike', '喜欢 / 取消喜欢');
 
   final String id;
@@ -178,6 +369,13 @@ class ShortcutBinding {
         keyId: LogicalKeyboardKey.keyL.keyId,
         winVkCode: 0x4C,
         keyLabel: 'L',
+      ),
+      ShortcutAction.toggleDesktopLyrics: ShortcutBinding(
+        ctrl: true,
+        alt: true,
+        keyId: LogicalKeyboardKey.keyG.keyId,
+        winVkCode: 0x47,
+        keyLabel: 'G',
       ),
       ShortcutAction.toggleLike: ShortcutBinding(
         ctrl: true,

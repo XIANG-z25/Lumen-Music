@@ -15,6 +15,7 @@ import '../../providers/player_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../theme/apple_music_theme.dart';
 import '../widgets/album_art.dart';
+import '../widgets/desktop_lyrics_customizer.dart';
 import '../widgets/platform_badge.dart';
 import 'login_dialog.dart';
 
@@ -27,7 +28,7 @@ class SettingsPage extends ConsumerStatefulWidget {
 
 class _SettingsPageState extends ConsumerState<SettingsPage> {
   static const String _githubUrl = 'https://github.com/lbh66600/Lumen-Music';
-  static const String _appVersion = 'v1.2.0';
+  static const String _appVersion = 'v1.3.0';
 
   final TextEditingController _hexColorController = TextEditingController();
   ShortcutAction? _recordingAction;
@@ -333,6 +334,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ref.watch(settingsProvider.select((s) => s.cacheSizeBytes));
     final cacheFileCount =
         ref.watch(settingsProvider.select((s) => s.cacheFileCount));
+    final androidLowPowerBlur =
+        ref.watch(settingsProvider.select((s) => s.androidLowPowerBlur));
+    final audioCacheMaxBytes =
+        ref.watch(settingsProvider.select((s) => s.audioCacheMaxBytes));
 
     final preferredQuality =
         ref.watch(playerProvider.select((s) => s.preferredQuality));
@@ -717,7 +722,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
       const SizedBox(height: 22),
 
-      // 3. Playback & Quality
+      // 3. Desktop & Global Lyrics
+      const _SettingsSection(
+        title: '桌面歌词与全局歌词',
+        children: [
+          DesktopAndGlobalLyricsPanel(),
+        ],
+      ),
+
+      const SizedBox(height: 22),
+
+      // 4. Playback & Quality
       _SettingsSection(
         title: '播放与音质',
         children: [
@@ -928,6 +943,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ),
             Divider(color: p.divider, height: 1),
           ],
+          if (Platform.isAndroid) ...[
+            _SettingsToggleRow(
+              title: '省电磨砂模式',
+              subtitle: '禁用导航与播放器实时高斯模糊；系统省电模式下也会自动降级',
+              value: androidLowPowerBlur,
+              onChanged: (v) =>
+                  ref.read(settingsProvider.notifier).setAndroidLowPowerBlur(v),
+            ),
+            Divider(color: p.divider, height: 1),
+          ],
           Padding(
             padding: const EdgeInsets.symmetric(
               horizontal: 16,
@@ -949,7 +974,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        '已占用 ${_formatBytes(cacheSizeBytes)} · $cacheFileCount 个音频文件',
+                        audioCacheMaxBytes <= 0
+                            ? '已占用 ${_formatBytes(cacheSizeBytes)} · 无上限 · $cacheFileCount 个音频文件'
+                            : '已占用 ${_formatBytes(cacheSizeBytes)} / 上限 ${_formatBytes(audioCacheMaxBytes)} (LRU) · $cacheFileCount 个文件',
                         style: TextStyle(
                           fontSize: 12.5,
                           color: p.textSecondary,
@@ -968,6 +995,78 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     foregroundColor: p.textPrimary,
                   ),
                   child: const Text('清理缓存'),
+                ),
+              ],
+            ),
+          ),
+          Divider(color: p.divider, height: 1),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '歌曲缓存上限',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: p.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '超过上限时按最近使用顺序自动清理旧缓存',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: p.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final opt in const [
+                      (label: '500 MB', bytes: 500 * 1024 * 1024),
+                      (label: '1 GB', bytes: 1024 * 1024 * 1024),
+                      (label: '2 GB', bytes: 2 * 1024 * 1024 * 1024),
+                      (label: '5 GB', bytes: 5 * 1024 * 1024 * 1024),
+                      (label: '10 GB', bytes: 10 * 1024 * 1024 * 1024),
+                      (label: '不限制', bytes: 0),
+                    ])
+                      GestureDetector(
+                        onTap: () => ref
+                            .read(settingsProvider.notifier)
+                            .setAudioCacheMaxBytes(opt.bytes),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: audioCacheMaxBytes == opt.bytes
+                                ? p.accent
+                                : p.windowBg,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: audioCacheMaxBytes == opt.bytes
+                                  ? p.accent
+                                  : p.divider,
+                            ),
+                          ),
+                          child: Text(
+                            opt.label,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: audioCacheMaxBytes == opt.bytes
+                                  ? Colors.white
+                                  : p.textPrimary,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ],
             ),

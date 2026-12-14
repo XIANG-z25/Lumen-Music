@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -13,6 +14,7 @@ const int kgSrcAppId = 2919;
 const String _kgWebSalt = 'NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt';
 const String _kgAndroidSalt = 'OIlwieks28dk2k092lksi2UIkp';
 const String _kgUrlKeySalt = '57ae12eb6890223e355ccfcb74edf70d';
+const String _kgCloudKeySalt = 'ebd1ac3134c880bda6a2194537843caa0162e2e7';
 
 const String _kgPublicRsaPem = '''-----BEGIN PUBLIC KEY-----
 MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDIAG7QOELSYoIJvTFJhMpe1s/gbjDJX51HBNnEl5HXqTW6lQ7LC8jr9fWZTwusknp+sVGzwd40MwP6U5yDE27M/X1+UR4tvOGOqp94TJtQ1EPnWGWXngpeIW5GxoQGao1rmYWAu6oi1z9XkChrsUdC6DJE5E221wf/4WLFxwAtRQIDAQAB
@@ -57,6 +59,40 @@ String kgSignParamsKey(
   int clientver = kgClientVer,
 }) =>
     kgMd5Hex('$appid$_kgAndroidSalt$clientver$data');
+
+String kgSignCloudKey(String hash, [int pid = 20026]) =>
+    kgMd5Hex('musicclound${hash.toLowerCase()}$pid$_kgCloudKeySalt');
+
+String _kgRandomKey([int length = 6]) {
+  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  final rng = Random.secure();
+  return List.generate(length, (_) => chars[rng.nextInt(chars.length)]).join();
+}
+
+({String key, Uint8List cipherBytes, String base64Str}) kgPlaylistAesEncrypt(
+  Object data,
+) {
+  final jsonStr = data is String ? data : jsonEncode(data);
+  final key = _kgRandomKey(6);
+  final md5Hex = kgMd5Hex(key);
+  final aesKey = Uint8List.fromList(utf8.encode(md5Hex.substring(0, 16)));
+  final iv = Uint8List.fromList(utf8.encode(md5Hex.substring(16, 32)));
+  final cipher = kgAesCbcEncrypt(Uint8List.fromList(utf8.encode(jsonStr)), aesKey, iv);
+  return (key: key, cipherBytes: cipher, base64Str: base64Encode(cipher));
+}
+
+dynamic kgPlaylistAesDecrypt(Uint8List cipherBytes, String key) {
+  final md5Hex = kgMd5Hex(key);
+  final aesKey = Uint8List.fromList(utf8.encode(md5Hex.substring(0, 16)));
+  final iv = Uint8List.fromList(utf8.encode(md5Hex.substring(16, 32)));
+  final plainBytes = kgAesCbcDecrypt(cipherBytes, aesKey, iv);
+  final text = utf8.decode(plainBytes, allowMalformed: true).trim();
+  try {
+    return jsonDecode(text);
+  } catch (_) {
+    return text;
+  }
+}
 
 pc.RSAPublicKey _kgPublicKey() =>
     enc.RSAKeyParser().parse(_kgPublicRsaPem) as pc.RSAPublicKey;

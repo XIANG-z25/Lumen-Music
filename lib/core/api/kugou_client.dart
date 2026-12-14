@@ -632,10 +632,269 @@ class KugouClient {
           isLikedPlaylist: true,
         ),
       );
-      return det.tracks.map((s) => s.uniqueKey).toSet();
+    return det.tracks.map((s) => s.uniqueKey).toSet();
     } catch (_) {
       return {};
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Cloud Drive (酷狗音乐云盘)
+  // ---------------------------------------------------------------------------
+
+  Future<CloudDriveData> getCloudSongs({int pageSize = 100}) async {
+    await ensureInitialized();
+    if (!isLoggedIn) {
+      return const CloudDriveData(platform: MusicPlatform.kugou);
+    }
+
+    final allItems = <CloudSongItem>[];
+    var page = 1;
+    var totalCount = 0;
+    var usedBytes = 0;
+    var maxBytes = 0;
+
+    while (page <= 50) {
+      final ct = (DateTime.now().millisecondsSinceEpoch / 1000).floor();
+      final aesPayload = kgPlaylistAesEncrypt({
+        'page': page,
+        'pagesize': pageSize,
+        'getkmr': 1,
+      });
+      final pHex = kgRsaPkcs1Hex(
+        jsonEncode({'aes': aesPayload.key, 'uid': _userid, 'token': _token}),
+      ).toUpperCase();
+
+      final qp = <String, dynamic>{
+        'clienttime': ct,
+        'mid': _mid,
+        'key': signParamsKeyStr('$ct'),
+        'clientver': kgClientVer,
+        'appid': kgAppId,
+        'p': pHex,
+      };
+
+      final res = await _dio.post<List<int>>(
+        'https://mcloudservice.kugou.com/v1/get_list',
+        queryParameters: qp,
+        data: aesPayload.cipherBytes,
+        options: Options(
+          headers: {
+            'User-Agent': 'Android15-1070-11083-46-0-DiscoveryDRADProtocol-wifi',
+            'dfid': _dfid,
+            'mid': _mid,
+            'clienttime': '$ct',
+            'kg-rc': '1',
+            'kg-thash': '5d816a0',
+            'kg-rec': '1',
+            'kg-rf': 'B9EDA08A64250DEFFBCADDEE00F8F25F',
+          },
+          responseType: ResponseType.bytes,
+        ),
+      );
+
+      if (res.data == null || res.data!.isEmpty) break;
+      final dec = kgPlaylistAesDecrypt(
+        Uint8List.fromList(res.data!),
+        aesPayload.key,
+      );
+      if (dec is! Map) {
+        if (page == 1) {
+          throw Exception('解析酷狗云盘响应失败');
+        }
+        break;
+      }
+      final status = _asInt(dec['status'], 1);
+      final errCode = _asInt(dec['error_code'] ?? dec['errcode'], 0);
+      if ((status != 1 || errCode != 0) && page == 1) {
+        final msg = (dec['errmsg'] ?? dec['error'] ?? dec['msg'] ?? '').toString();
+        throw Exception(
+          msg.isNotEmpty ? msg : '获取酷狗云盘失败 ($errCode)',
+        );
+      }
+
+      final data = dec['data'] is Map ? dec['data'] as Map : dec;
+      if (page == 1) {
+        totalCount = _asInt(
+          data['total'] ?? data['count'] ?? data['list_count'],
+        );
+        usedBytes = _asInt(
+          data['used_size'] ?? data['used_space'] ?? data['use_size'],
+        );
+        maxBytes = _asInt(
+          data['max_size'] ?? data['total_size'] ?? data['total_space'],
+        );
+      }
+
+      final rawList = (data['list'] ?? data['info'] ?? const []) as List<dynamic>;
+      if (rawList.isEmpty) break;
+
+      for (final raw in rawList) {
+        if (raw is Map<String, dynamic>) {
+          allItems.add(CloudSongItem.fromKugouJson(raw));
+        } else if (raw is Map) {
+          allItems.add(
+            CloudSongItem.fromKugouJson(Map<String, dynamic>.from(raw)),
+          );
+        }
+      }
+
+      if (rawList.length < pageSize ||
+          (totalCount > 0 && allItems.length >= totalCount)) {
+        break;
+      }
+      page++;
+    }
+
+    return CloudDriveData(
+      platform: MusicPlatform.kugou,
+      count: totalCount > 0 ? totalCount : allItems.length,
+      usedSizeBytes: usedBytes,
+      maxSizeBytes: maxBytes,
+      items: allItems,
+    );
+  }
+
+  Future<({bool ok, String? error})> deleteCloudSongs(
+    List<CloudSongItem> items,
+  ) async {
+    await ensureInitialized();
+    if (!isLoggedIn) {
+      return (ok: false, error: '请先登录酷狗音乐账号');
+    }
+    final targets = items
+        .where((e) => e.kvId > 0 || e.song.fileId > 0)
+        .map(
+          (e) => {
+            'kv_id': e.kvId > 0 ? e.kvId : e.song.fileId,
+            'album_audio_id': e.song.mixSongId,
+          },
+        )
+        .toList();
+    if (targets.isEmpty) {
+      return (ok: false, error: '未找到有效的云盘文件标识');
+    }
+    try {
+      final ct = (DateTime.now().millisecondsSinceEpoch / 1000).floor();
+      final aesPayload = kgPlaylistAesEncrypt({'data': targets});
+      final pHex = kgRsaPkcs1Hex(
+        jsonEncode({'aes': aesPayload.key, 'uid': '$_userid', 'token': _token}),
+      ).toUpperCase();
+
+      final res = await _dio.post<List<int>>(
+        'https://mcloudservice.kugou.com/v1/del_files',
+        queryParameters: {
+          'clienttime': ct,
+          'mid': _mid,
+          'key': signParamsKeyStr('$ct'),
+          'clientver': kgClientVer,
+          'appid': kgAppId,
+          'p': pHex,
+        },
+        data: aesPayload.cipherBytes,
+        options: Options(
+          headers: {
+            'User-Agent': 'Android15-1070-11083-46-0-DiscoveryDRADProtocol-wifi',
+            'dfid': _dfid,
+            'mid': _mid,
+            'clienttime': '$ct',
+          },
+          responseType: ResponseType.bytes,
+        ),
+      );
+
+      if (res.data != null && res.data!.isNotEmpty) {
+        final dec = kgPlaylistAesDecrypt(
+          Uint8List.fromList(res.data!),
+          aesPayload.key,
+        );
+        if (dec is Map && _asInt(dec['status'], 1) == 1) {
+          return (ok: true, error: null);
+        }
+        final msg = (dec is Map ? (dec['errmsg'] ?? dec['error']) : null)?.toString();
+        return (ok: false, error: msg ?? '移除酷狗云盘歌曲失败');
+      }
+      return (ok: false, error: '酷狗云盘响应为空');
+    } catch (e) {
+      return (ok: false, error: '移除酷狗云盘歌曲失败: $e');
+    }
+  }
+
+  String signParamsKeyStr(String data) => kgSignParamsKey(data);
+
+  Future<List<HotSearchItem>> getHotSearches() async {
+    await ensureInitialized();
+    final out = <HotSearchItem>[];
+    final seen = <String>{};
+
+    void addKeyword(String kw, {String desc = '', int score = 0}) {
+      final clean = _cleanHtml(kw);
+      if (clean.isEmpty || !seen.add(clean.toLowerCase())) return;
+      out.add(
+        HotSearchItem(
+          keyword: clean,
+          description: _cleanHtml(desc),
+          score: score,
+          platform: MusicPlatform.kugou,
+        ),
+      );
+    }
+
+    try {
+      final res = await _request(
+        '/api/v3/search/hot_tab',
+        params: {'navid': 1, 'plat': 2},
+        extraHeaders: {'x-router': 'msearch.kugou.com'},
+      );
+      final data = res['data'];
+      final list = (data is Map ? (data['list'] ?? data['info']) : null)
+              as List<dynamic>? ??
+          const [];
+      for (final entry in list) {
+        if (entry is! Map) continue;
+        final nested = entry['keywords'] as List<dynamic>?;
+        if (nested != null && nested.isNotEmpty) {
+          final groupTitle = (entry['name'] ?? '').toString().trim();
+          for (final sub in nested) {
+            if (sub is! Map) continue;
+            final kw = (sub['keyword'] ?? sub['jumpurl'] ?? '').toString();
+            final reason = (sub['reason'] ?? groupTitle).toString();
+            addKeyword(kw, desc: reason, score: _asInt(sub['sort']));
+          }
+        } else {
+          final kw = (entry['keyword'] ?? entry['name'] ?? '').toString();
+          final reason = (entry['reason'] ?? entry['jump_title'] ?? '').toString();
+          addKeyword(kw, desc: reason, score: _asInt(entry['sort']));
+        }
+      }
+    } catch (_) {}
+
+    if (out.isEmpty) {
+      try {
+        final fallback = await _dio.get(
+          'https://mobilecdnbj.kugou.com/api/v3/search/hot',
+          queryParameters: {'format': 'json', 'plat': 0, 'count': 20},
+          options: Options(
+            headers: const {
+              'User-Agent':
+                  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+            },
+          ),
+        );
+        final raw =
+            fallback.data is String ? jsonDecode(fallback.data as String) : fallback.data;
+        if (raw is Map) {
+          final list = (raw['data']?['info'] as List<dynamic>?) ?? const [];
+          for (final item in list) {
+            if (item is Map) {
+              addKeyword((item['keyword'] ?? '').toString());
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    return out.take(20).toList();
   }
 
   Future<PlaylistDetailResult> getPlaylistDetail(MediaTarget target) async {
@@ -1273,10 +1532,61 @@ class KugouClient {
   // Playback URL & Lyrics
   // ---------------------------------------------------------------------------
 
+  Future<SongUrlInfo?> _getCloudSongUrlInfo(SongItem song) async {
+    final hash = (song.hash ?? song.sourceId ?? '').trim().toLowerCase();
+    if (hash.isEmpty) return null;
+    try {
+      final res = await _request(
+        '/bsstrackercdngz/v2/query_musicclound_url',
+        params: {
+          'hash': hash,
+          'ssa_flag': 'is_fromtrack',
+          'version': '20102',
+          'ssl': 0,
+          'album_audio_id': song.mixSongId,
+          'pid': 20026,
+          'audio_id': song.id,
+          'kv_id': 2,
+          'key': kgSignCloudKey(hash, 20026),
+          'bucket': 'musicclound',
+          'name': song.name,
+          'with_res_tag': 0,
+        },
+      );
+      final data = res['data'] is Map ? res['data'] as Map : res;
+      final rawUrl = data['url'];
+      String url = '';
+      if (rawUrl is List && rawUrl.isNotEmpty) {
+        url = rawUrl.first.toString();
+      } else if (rawUrl is String) {
+        url = rawUrl;
+      }
+      if (url.trim().isEmpty) return null;
+      final ext = (data['extName'] ?? data['extname'] ?? 'mp3').toString().toLowerCase();
+      final br = _asInt(data['bitRate'] ?? data['bitrate'], 320);
+      final normBr = br > 10000 ? br : br * 1000;
+      return SongUrlInfo(
+        url: url.trim(),
+        type: ext,
+        bitrate: normBr,
+        sampleRate: 44100,
+        level: (ext == 'flac' || normBr >= 700000)
+            ? 'lossless'
+            : (normBr >= 300000 ? 'exhigh' : 'standard'),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<SongUrlInfo?> getSongUrlInfo(
     SongItem song, {
     AudioQuality quality = AudioQuality.lossless,
   }) async {
+    if (song.isCloudTrack) {
+      final cloudUrl = await _getCloudSongUrlInfo(song);
+      if (cloudUrl != null) return cloudUrl;
+    }
     final hash = (song.hash ?? song.sourceId ?? '').trim();
     if (hash.isEmpty) return null;
 

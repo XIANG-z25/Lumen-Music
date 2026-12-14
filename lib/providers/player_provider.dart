@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -13,9 +14,12 @@ import '../core/audio/windows_mci_player.dart';
 import '../core/audio/windows_mpv_player.dart';
 import '../core/system/android_system_service.dart';
 import '../core/system/app_paths.dart';
+import '../core/system/desktop_lyrics_service.dart';
 import '../models/music_models.dart';
+import '../models/settings_models.dart';
 import 'local_music_provider.dart';
 import 'recent_play_provider.dart';
+import 'settings_provider.dart';
 
 enum PlayRepeatMode { off, all, one }
 
@@ -37,6 +41,10 @@ class PlayerState {
   final int completedCount;
   final String? loadingStatus;
   final String? errorMessage;
+  final String selectedAudioDeviceId;
+  final String? selectedAudioDeviceLabel;
+  final AudioOutputKind selectedAudioDeviceKind;
+  final List<AudioOutputDevice> audioOutputDevices;
 
   const PlayerState({
     this.queue = const [],
@@ -56,6 +64,10 @@ class PlayerState {
     this.completedCount = 0,
     this.loadingStatus,
     this.errorMessage,
+    this.selectedAudioDeviceId = 'auto',
+    this.selectedAudioDeviceLabel,
+    this.selectedAudioDeviceKind = AudioOutputKind.auto,
+    this.audioOutputDevices = const [],
   });
 
   SongItem? get currentSong =>
@@ -63,18 +75,104 @@ class PlayerState {
           ? queue[currentIndex]
           : null;
 
-  int get activeLyricIndex {
-    if (lyrics.isEmpty) return -1;
-    final posMs = position.inMilliseconds + 150;
-    var active = -1;
-    for (var i = 0; i < lyrics.length; i++) {
-      if (lyrics[i].timestamp.inMilliseconds <= posMs) {
-        active = i;
-      } else {
-        break;
+  int get activeLyricIndex => findLyricIndexAt(lyrics, position);
+
+  /// Fast lyric line lookup: O(1) for sequential playback via [hintIndex],
+  /// falling back to O(log n) binary search on seeks/jumps.
+  static int findLyricIndexAt(
+    List<LyricLine> lines,
+    Duration pos, {
+    int hintIndex = -1,
+  }) {
+    final len = lines.length;
+    if (len == 0) return -1;
+    final posMs = pos.inMilliseconds + 150;
+
+    if (hintIndex >= 0 && hintIndex < len) {
+      if (lines[hintIndex].timestamp.inMilliseconds <= posMs) {
+        if (hintIndex + 1 >= len ||
+            lines[hintIndex + 1].timestamp.inMilliseconds > posMs) {
+          return hintIndex;
+        }
+        if (hintIndex + 2 >= len ||
+            lines[hintIndex + 2].timestamp.inMilliseconds > posMs) {
+          return hintIndex + 1;
+        }
       }
     }
-    return active;
+
+    var lo = 0;
+    var hi = len - 1;
+    var ans = -1;
+    while (lo <= hi) {
+      final mid = (lo + hi) >> 1;
+      if (lines[mid].timestamp.inMilliseconds <= posMs) {
+        ans = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return ans;
+  }
+
+  /// Resolves the live lyric main line, secondary line (translation or next line),
+  /// and normalized `[0..1]` progress within the current line for desktop/global lyrics.
+  ({String mainLine, String subLine, double lineProgress}) resolveLyricFrame({
+    bool twoLineMode = true,
+    bool showTranslation = true,
+    Duration? positionOverride,
+    int? activeIndexOverride,
+  }) {
+    final song = currentSong;
+    if (song == null) {
+      return (mainLine: '', subLine: '', lineProgress: 0.0);
+    }
+    if (isPureMusic) {
+      return (
+        mainLine: '${song.name} - ${song.artistNames}',
+        subLine: '纯音乐，请欣赏',
+        lineProgress: 0.0,
+      );
+    }
+    if (lyrics.isEmpty) {
+      return (
+        mainLine: '${song.name} - ${song.artistNames}',
+        subLine: twoLineMode ? '暂无同步歌词' : '',
+        lineProgress: 0.0,
+      );
+    }
+    final effectivePos = positionOverride ?? position;
+    final idx =
+        activeIndexOverride ?? findLyricIndexAt(lyrics, effectivePos);
+    if (idx < 0 || idx >= lyrics.length) {
+      return (
+        mainLine: song.name,
+        subLine: twoLineMode ? lyrics.first.text : '',
+        lineProgress: 0.0,
+      );
+    }
+    final cur = lyrics[idx];
+    final next = idx + 1 < lyrics.length ? lyrics[idx + 1] : null;
+    final trans = (cur.translation ?? '').trim();
+    final subLine = !twoLineMode
+        ? ''
+        : (showTranslation && trans.isNotEmpty ? trans : (next?.text ?? ''));
+
+    final startMs = cur.timestamp.inMilliseconds;
+    final endMs = next != null
+        ? next.timestamp.inMilliseconds
+        : (duration.inMilliseconds > startMs
+            ? duration.inMilliseconds
+            : startMs + 4500);
+    final span = max(400, endMs - startMs);
+    final posMs = effectivePos.inMilliseconds + 150;
+    final progress = ((posMs - startMs) / span).clamp(0.0, 1.0);
+    return (
+      mainLine: cur.text,
+      subLine: subLine,
+      lineProgress: progress,
+    );
   }
 
   PlayerState copyWith({
@@ -98,6 +196,11 @@ class PlayerState {
     bool clearLoadingStatus = false,
     String? errorMessage,
     bool clearError = false,
+    String? selectedAudioDeviceId,
+    String? selectedAudioDeviceLabel,
+    bool clearAudioDeviceLabel = false,
+    AudioOutputKind? selectedAudioDeviceKind,
+    List<AudioOutputDevice>? audioOutputDevices,
   }) {
     return PlayerState(
       queue: queue ?? this.queue,
@@ -120,6 +223,14 @@ class PlayerState {
       loadingStatus:
           clearLoadingStatus ? null : (loadingStatus ?? this.loadingStatus),
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      selectedAudioDeviceId:
+          selectedAudioDeviceId ?? this.selectedAudioDeviceId,
+      selectedAudioDeviceLabel: clearAudioDeviceLabel
+          ? null
+          : (selectedAudioDeviceLabel ?? this.selectedAudioDeviceLabel),
+      selectedAudioDeviceKind:
+          selectedAudioDeviceKind ?? this.selectedAudioDeviceKind,
+      audioOutputDevices: audioOutputDevices ?? this.audioOutputDevices,
     );
   }
 }
@@ -141,8 +252,25 @@ class PlayerNotifier extends Notifier<PlayerState> {
   int _playRequestId = 0;
   CancelToken? _activeDownloadCancel;
   DateTime _lastAndroidSync = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastDesktopLyricsSync = DateTime.fromMillisecondsSinceEpoch(0);
   String? _lastSyncedSongKey;
   bool? _lastSyncedPlaying;
+  int _lastSyncedLyricIdx = -2;
+  String _lastSyncedGlobalLyricText = '';
+  bool _lastSyncedGlobalEnabled = true;
+  String _lastSyncedGlobalMode = 'subtitle';
+  bool _lastSyncedDesktopLyricsEnabled = false;
+  bool _lastSyncedLocked = false;
+  bool _audioFocusDucked = false;
+
+  /// High-frequency progress & active lyric index notifiers decoupled from
+  /// [PlayerState] so Android playback ticks do not rebuild Riverpod trees.
+  final ValueNotifier<Duration> positionNotifier =
+      ValueNotifier<Duration>(Duration.zero);
+  final ValueNotifier<int> activeLyricIndexNotifier = ValueNotifier<int>(-1);
+
+  double get _effectivePlayerVolume =>
+      state.isMuted ? 0.0 : (state.volume * (_audioFocusDucked ? 0.22 : 1.0));
 
   @override
   PlayerState build() {
@@ -170,10 +298,15 @@ class PlayerNotifier extends Notifier<PlayerState> {
             onNext: next,
             onPrevious: previous,
             onSeekTo: seek,
+            onAudioFocusDuck: setAudioFocusDucked,
+          );
+          AndroidAudioService.instance.setAudioDevicesChangedHandler(
+            () => unawaited(refreshAudioOutputDevices()),
           );
         }
       }
       unawaited(_loadSavedQuality());
+      unawaited(refreshAudioOutputDevices());
       ref.onDispose(() {
         for (final sub in _subs) {
           sub.cancel();
@@ -183,6 +316,8 @@ class PlayerNotifier extends Notifier<PlayerState> {
         _winMciPlayer?.dispose();
         _mediaKitPlayer?.dispose();
         _downloadDio.close();
+        positionNotifier.dispose();
+        activeLyricIndexNotifier.dispose();
       });
     }
     return const PlayerState();
@@ -200,7 +335,18 @@ class PlayerNotifier extends Notifier<PlayerState> {
             final q = AudioQuality.fromApiValue(
               decoded['audioQuality']?.toString(),
             );
+            final savedDeviceId =
+                decoded['audioOutputDeviceId']?.toString().trim();
             state = state.copyWith(preferredQuality: q);
+            if (savedDeviceId != null &&
+                savedDeviceId.isNotEmpty &&
+                _winMpvPlayer != null) {
+              final available = _winMpvPlayer!.getAudioOutputDevices();
+              if (available.any((d) => d.id == savedDeviceId)) {
+                _winMpvPlayer!.setAudioOutputDevice(savedDeviceId);
+              }
+              await refreshAudioOutputDevices();
+            }
           }
         }
       } else {
@@ -209,6 +355,135 @@ class PlayerNotifier extends Notifier<PlayerState> {
         state = state.copyWith(preferredQuality: q);
       }
     } catch (_) {}
+  }
+
+  Future<void> _saveAudioOutputDeviceId(String deviceId) async {
+    if (!Platform.isWindows) return;
+    try {
+      final dir = Directory(
+        '${File(Platform.resolvedExecutable).parent.path}\\data',
+      );
+      if (!await dir.exists()) await dir.create(recursive: true);
+      final file = File('${dir.path}\\settings.json');
+      Map<String, dynamic> map = {};
+      if (await file.exists()) {
+        final decoded = jsonDecode(await file.readAsString());
+        if (decoded is Map<String, dynamic>) {
+          map = Map<String, dynamic>.from(decoded);
+        }
+      }
+      map['audioOutputDeviceId'] = deviceId;
+      await file.writeAsString(jsonEncode(map));
+    } catch (_) {}
+  }
+
+  Future<List<AudioOutputDevice>> refreshAudioOutputDevices() async {
+    if (Platform.isWindows) {
+      if (_winMpvPlayer == null) {
+        const fallback = [
+          AudioOutputDevice(
+            id: 'auto',
+            name: '自动（跟随系统默认）',
+            kind: AudioOutputKind.auto,
+            isActive: true,
+          ),
+        ];
+        state = state.copyWith(
+          audioOutputDevices: fallback,
+          selectedAudioDeviceId: 'auto',
+          selectedAudioDeviceLabel: '自动',
+          selectedAudioDeviceKind: AudioOutputKind.auto,
+        );
+        return fallback;
+      }
+      final list = _winMpvPlayer!.getAudioOutputDevices();
+      final active = list.firstWhere(
+        (d) => d.isActive,
+        orElse: () => list.isNotEmpty
+            ? list.first
+            : const AudioOutputDevice(
+                id: 'auto',
+                name: '自动（跟随系统默认）',
+                kind: AudioOutputKind.auto,
+                isActive: true,
+              ),
+      );
+      state = state.copyWith(
+        audioOutputDevices: list,
+        selectedAudioDeviceId: active.id,
+        selectedAudioDeviceLabel:
+            active.id == 'auto' ? '自动' : active.kind.shortLabel,
+        selectedAudioDeviceKind: active.kind,
+      );
+      return list;
+    }
+
+    if (Platform.isAndroid) {
+      final list = await AndroidAudioService.instance.getAudioOutputDevices();
+      if (list.isEmpty) return state.audioOutputDevices;
+      final connectedActive = list.where((d) => d.isConnected && d.isActive);
+      final picked = connectedActive.isNotEmpty
+          ? connectedActive.first
+          : list.firstWhere(
+              (d) => d.kind != AudioOutputKind.auto && d.isConnected,
+              orElse: () => list.first,
+            );
+      final externalConnected = list.firstWhere(
+        (d) =>
+            d.isConnected &&
+            (d.kind == AudioOutputKind.bluetooth ||
+                d.kind == AudioOutputKind.headphone),
+        orElse: () => picked,
+      );
+      final effectiveKind = picked.kind == AudioOutputKind.auto
+          ? (externalConnected.kind != AudioOutputKind.auto
+              ? externalConnected.kind
+              : AudioOutputKind.speaker)
+          : picked.kind;
+      state = state.copyWith(
+        audioOutputDevices: list,
+        selectedAudioDeviceId: picked.id,
+        selectedAudioDeviceLabel: effectiveKind.shortLabel,
+        selectedAudioDeviceKind: effectiveKind,
+      );
+      return list;
+    }
+    return const [];
+  }
+
+  Future<String?> setAudioOutputDevice(AudioOutputDevice device) async {
+    if (Platform.isWindows) {
+      if (_winMpvPlayer == null) {
+        return '当前播放器后端不支持切换输出设备';
+      }
+      _winMpvPlayer!.setAudioOutputDevice(device.id);
+      await _saveAudioOutputDeviceId(device.id);
+      await refreshAudioOutputDevices();
+      return '已切换播放渠道：${device.name}';
+    }
+
+    if (Platform.isAndroid) {
+      if (!device.isConnected) {
+        return '未检测到已连接的有线或蓝牙耳机';
+      }
+      final res =
+          await AndroidAudioService.instance.setAudioOutputRoute(device.id);
+      await refreshAudioOutputDevices();
+      return switch (res) {
+        'auto' => '播放渠道已设为跟随系统自动切换',
+        'already_speaker' => '当前正通过手机扬声器外放',
+        'no_headphone' => '未检测到已连接的有线或蓝牙耳机',
+        'opened_switcher' => '已唤起系统音频输出面板，可在面板中切换手机与耳机',
+        _ => '已刷新当前音频输出状态',
+      };
+    }
+    return null;
+  }
+
+  Future<void> openSystemAudioOutputSwitcher() async {
+    if (Platform.isAndroid) {
+      await AndroidAudioService.instance.openMediaOutputSwitcher();
+    }
   }
 
   Future<void> _saveQuality(AudioQuality q) async {
@@ -249,11 +524,14 @@ class PlayerNotifier extends Notifier<PlayerState> {
     _subs.add(
       wp.onPlayingChanged.listen((playing) {
         state = state.copyWith(isPlaying: playing, isBuffering: false);
+        pushLyricsSnapshot();
       }),
     );
     _subs.add(
       wp.onPositionChanged.listen((pos) {
+        _syncProgressTrackers(pos);
         state = state.copyWith(position: pos);
+        _onPositionTickForLyrics();
       }),
     );
     _subs.add(
@@ -275,11 +553,14 @@ class PlayerNotifier extends Notifier<PlayerState> {
     _subs.add(
       wp.onPlayingChanged.listen((playing) {
         state = state.copyWith(isPlaying: playing, isBuffering: false);
+        pushLyricsSnapshot();
       }),
     );
     _subs.add(
       wp.onPositionChanged.listen((pos) {
+        _syncProgressTrackers(pos);
         state = state.copyWith(position: pos);
+        _onPositionTickForLyrics();
       }),
     );
     _subs.add(
@@ -296,12 +577,104 @@ class PlayerNotifier extends Notifier<PlayerState> {
     );
   }
 
+  void _syncProgressTrackers(Duration pos) {
+    positionNotifier.value = pos;
+    final nextIdx = PlayerState.findLyricIndexAt(
+      state.lyrics,
+      pos,
+      hintIndex: activeLyricIndexNotifier.value,
+    );
+    if (nextIdx != activeLyricIndexNotifier.value) {
+      activeLyricIndexNotifier.value = nextIdx;
+    }
+  }
+
+  void _onPositionTickForLyrics() {
+    final settings = ref.read(settingsProvider);
+    if (!settings.desktopLyrics.enabled) return;
+    final now = DateTime.now();
+    if (now.difference(_lastDesktopLyricsSync).inMilliseconds < 85) return;
+    _lastDesktopLyricsSync = now;
+    _pushDesktopLyricsNow(settings.desktopLyrics);
+  }
+
+  void pushLyricsSnapshot() {
+    final settings = ref.read(settingsProvider);
+    if (settings.desktopLyrics.enabled) {
+      _lastDesktopLyricsSync = DateTime.now();
+      _pushDesktopLyricsNow(settings.desktopLyrics);
+    }
+    if (Platform.isAndroid) {
+      _syncAndroidNotification(force: true);
+    }
+  }
+
+  void _pushDesktopLyricsNow(DesktopLyricsConfig cfg) {
+    final song = state.currentSong;
+    if (song == null) {
+      unawaited(
+        DesktopLyricsService.instance.updateLyricState(
+          mainLine: 'Lumen Music',
+          subLine: cfg.twoLineMode ? '等待播放歌曲' : '',
+          songTitle: 'Lumen Music',
+          artist: '',
+          isPlaying: false,
+          lineProgress: 0.0,
+          songId: 0,
+        ),
+      );
+      return;
+    }
+    final frame = state.resolveLyricFrame(
+      twoLineMode: cfg.twoLineMode,
+      showTranslation: cfg.showTranslation,
+      positionOverride: positionNotifier.value,
+      activeIndexOverride: activeLyricIndexNotifier.value,
+    );
+    unawaited(
+      DesktopLyricsService.instance.updateLyricState(
+        mainLine: frame.mainLine,
+        subLine: frame.subLine,
+        songTitle: song.name,
+        artist: song.artistNames,
+        isPlaying: state.isPlaying,
+        lineProgress: cfg.karaokeHighlight ? frame.lineProgress : 1.0,
+        songId: song.id,
+      ),
+    );
+  }
+
   void _syncAndroidNotification({bool force = false}) {
     if (!Platform.isAndroid) return;
     final song = state.currentSong;
     if (song == null) return;
+    final settings = ref.read(settingsProvider);
+    final pos = positionNotifier.value;
+    final curIdx = activeLyricIndexNotifier.value;
+    final frame = state.resolveLyricFrame(
+      twoLineMode: false,
+      showTranslation: settings.showLyricTranslation,
+      positionOverride: pos,
+      activeIndexOverride: curIdx,
+    );
+    final globalEnabled = settings.enableGlobalStatusBarLyrics;
+    final globalMode = settings.globalStatusLyricMode.id;
+    final lyricLine = globalEnabled && state.lyrics.isNotEmpty && curIdx >= 0
+        ? frame.mainLine
+        : '';
+    final desktopEnabled = settings.desktopLyrics.enabled;
+    final locked = desktopEnabled && settings.desktopLyrics.locked;
+
+    final lyricChanged = curIdx != _lastSyncedLyricIdx ||
+        lyricLine != _lastSyncedGlobalLyricText ||
+        globalEnabled != _lastSyncedGlobalEnabled ||
+        globalMode != _lastSyncedGlobalMode ||
+        desktopEnabled != _lastSyncedDesktopLyricsEnabled ||
+        locked != _lastSyncedLocked;
+
     final now = DateTime.now();
     if (!force &&
+        !lyricChanged &&
         _lastSyncedSongKey == song.uniqueKey &&
         _lastSyncedPlaying == state.isPlaying &&
         now.difference(_lastAndroidSync).inSeconds < 4) {
@@ -310,12 +683,23 @@ class PlayerNotifier extends Notifier<PlayerState> {
     _lastAndroidSync = now;
     _lastSyncedSongKey = song.uniqueKey;
     _lastSyncedPlaying = state.isPlaying;
+    _lastSyncedLyricIdx = curIdx;
+    _lastSyncedGlobalLyricText = lyricLine;
+    _lastSyncedGlobalEnabled = globalEnabled;
+    _lastSyncedGlobalMode = globalMode;
+    _lastSyncedDesktopLyricsEnabled = desktopEnabled;
+    _lastSyncedLocked = locked;
     unawaited(
       AndroidAudioService.instance.updateNowPlaying(
         song: song,
         isPlaying: state.isPlaying,
-        position: state.position,
+        position: pos,
         duration: state.duration,
+        lyricLine: lyricLine,
+        globalLyricsEnabled: globalEnabled,
+        globalLyricMode: globalMode,
+        desktopLyricsEnabled: desktopEnabled,
+        desktopLyricsLocked: locked,
       ),
     );
   }
@@ -325,7 +709,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
     _subs.add(
       mp.stream.playing.listen((playing) {
         state = state.copyWith(isPlaying: playing);
-        _syncAndroidNotification(force: true);
+        pushLyricsSnapshot();
       }),
     );
     _subs.add(
@@ -335,7 +719,11 @@ class PlayerNotifier extends Notifier<PlayerState> {
     );
     _subs.add(
       mp.stream.position.listen((pos) {
-        state = state.copyWith(position: pos);
+        _syncProgressTrackers(pos);
+        if (!Platform.isAndroid) {
+          state = state.copyWith(position: pos);
+        }
+        _onPositionTickForLyrics();
         _syncAndroidNotification();
       }),
     );
@@ -461,6 +849,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
       sub.cancel();
     }
     _subs.clear();
+    unawaited(DesktopLyricsService.instance.destroy());
     _winMpvPlayer?.dispose();
     _winMpvPlayer = null;
     _winMciPlayer?.dispose();
@@ -480,7 +869,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
       _winMciPlayer!.setVolume(state.isMuted ? 0 : state.volume);
     } else {
       await _mediaKitPlayer!.open(Media(filePath), play: true);
-      await _mediaKitPlayer!.setVolume(state.isMuted ? 0 : state.volume * 100);
+      await _mediaKitPlayer!.setVolume(_effectivePlayerVolume * 100);
     }
   }
 
@@ -490,6 +879,13 @@ class PlayerNotifier extends Notifier<PlayerState> {
     _activeDownloadCancel?.cancel('superseded');
     final cancelToken = CancelToken();
     _activeDownloadCancel = cancelToken;
+
+    if (Platform.isAndroid) {
+      unawaited(AndroidAudioService.instance.requestAudioFocus());
+    }
+
+    positionNotifier.value = Duration.zero;
+    activeLyricIndexNotifier.value = -1;
 
     final song = state.queue[index];
     state = state.copyWith(
@@ -507,6 +903,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
     if (!song.isLocal && song.hasIdentity) {
       unawaited(_loadLyrics(song));
     }
+    pushLyricsSnapshot();
 
     try {
       // 1. Direct local file playback (scanned or embedded localPath)
@@ -617,8 +1014,17 @@ class PlayerNotifier extends Notifier<PlayerState> {
             await localFile.delete();
           }
           await partFile.rename(localFile.path);
+        } else {
+          unawaited(AppPaths.touchCacheFile(localFile));
         }
         if (reqId != _playRequestId) return;
+        final maxCacheBytes = ref.read(settingsProvider).audioCacheMaxBytes;
+        unawaited(
+          AppPaths.pruneAudioCacheLru(
+            maxBytes: maxCacheBytes,
+            excludePath: localFile.path,
+          ),
+        );
         state = state.copyWith(clearLoadingStatus: true);
         await _playLocalFile(localFile.path);
         ref.recordSongPlayed(song);
@@ -633,6 +1039,14 @@ class PlayerNotifier extends Notifier<PlayerState> {
           );
           if (await cachedFile.exists() && await cachedFile.length() > 0) {
             if (reqId != _playRequestId) return;
+            unawaited(AppPaths.touchCacheFile(cachedFile));
+            final maxCacheBytes = ref.read(settingsProvider).audioCacheMaxBytes;
+            unawaited(
+              AppPaths.pruneAudioCacheLru(
+                maxBytes: maxCacheBytes,
+                excludePath: cachedFile.path,
+              ),
+            );
             state = state.copyWith(clearLoadingStatus: true);
             await _playLocalFile(cachedFile.path);
             _syncAndroidNotification(force: true);
@@ -648,7 +1062,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
           ),
           play: true,
         );
-        await _mediaKitPlayer!.setVolume(state.isMuted ? 0 : state.volume * 100);
+        await _mediaKitPlayer!.setVolume(_effectivePlayerVolume * 100);
         _syncAndroidNotification(force: true);
         ref.recordSongPlayed(song);
       }
@@ -679,10 +1093,15 @@ class PlayerNotifier extends Notifier<PlayerState> {
     try {
       final res = await _platformService.getLyric(song);
       if (state.currentSong?.uniqueKey == song.uniqueKey) {
+        activeLyricIndexNotifier.value = PlayerState.findLyricIndexAt(
+          res.lines,
+          positionNotifier.value,
+        );
         state = state.copyWith(
           lyrics: res.lines,
           isPureMusic: res.isPureMusic,
         );
+        pushLyricsSnapshot();
       }
     } catch (_) {}
   }
@@ -705,12 +1124,23 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
   Future<void> resumePlayback() async {
     if (state.currentSong == null) return;
+    if (Platform.isAndroid) {
+      unawaited(AndroidAudioService.instance.requestAudioFocus());
+    }
     if (_winMpvPlayer != null) {
       _winMpvPlayer!.resume();
     } else if (_winMciPlayer != null) {
       _winMciPlayer!.resume();
     } else {
       await _mediaKitPlayer?.play();
+    }
+  }
+
+  Future<void> setAudioFocusDucked(bool ducked) async {
+    if (_audioFocusDucked == ducked) return;
+    _audioFocusDucked = ducked;
+    if (_mediaKitPlayer != null) {
+      await _mediaKitPlayer!.setVolume(_effectivePlayerVolume * 100);
     }
   }
 
@@ -736,6 +1166,9 @@ class PlayerNotifier extends Notifier<PlayerState> {
     } else if (_winMciPlayer != null) {
       _winMciPlayer!.togglePlayPause();
     } else {
+      if (!state.isPlaying && Platform.isAndroid) {
+        unawaited(AndroidAudioService.instance.requestAudioFocus());
+      }
       await _mediaKitPlayer?.playOrPause();
     }
   }
@@ -748,7 +1181,10 @@ class PlayerNotifier extends Notifier<PlayerState> {
     } else {
       await _mediaKitPlayer?.seek(position);
     }
-    state = state.copyWith(position: position);
+    _syncProgressTrackers(position);
+    if (!Platform.isAndroid) {
+      state = state.copyWith(position: position);
+    }
     _syncAndroidNotification(force: true);
   }
 
@@ -779,7 +1215,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
   Future<void> previous() async {
     if (state.queue.isEmpty) return;
-    if (state.position.inSeconds > 4) {
+    if (positionNotifier.value.inSeconds > 4) {
       await seek(Duration.zero);
       return;
     }
@@ -796,7 +1232,9 @@ class PlayerNotifier extends Notifier<PlayerState> {
     } else if (_winMciPlayer != null) {
       _winMciPlayer!.setVolume(clamped);
     } else {
-      await _mediaKitPlayer?.setVolume(clamped * 100);
+      await _mediaKitPlayer?.setVolume(
+        (clamped * (_audioFocusDucked ? 0.22 : 1.0)) * 100,
+      );
     }
     state = state.copyWith(volume: clamped, isMuted: clamped == 0);
   }
@@ -809,7 +1247,9 @@ class PlayerNotifier extends Notifier<PlayerState> {
       } else if (_winMciPlayer != null) {
         _winMciPlayer!.setVolume(restored);
       } else {
-        await _mediaKitPlayer?.setVolume(restored * 100);
+        await _mediaKitPlayer?.setVolume(
+          (restored * (_audioFocusDucked ? 0.22 : 1.0)) * 100,
+        );
       }
       state = state.copyWith(isMuted: false, volume: restored);
     } else {

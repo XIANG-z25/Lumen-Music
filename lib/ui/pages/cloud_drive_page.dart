@@ -2,14 +2,17 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/api/netease_client.dart';
+import '../../core/api/music_platform_service.dart';
 import '../../models/music_models.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/local_music_provider.dart';
 import '../../providers/navigation_provider.dart';
 import '../../providers/player_provider.dart';
+import '../../providers/settings_provider.dart';
 import '../../theme/apple_music_theme.dart';
+import '../widgets/platform_badge.dart';
+import '../widgets/route_scroll_scope.dart';
 import '../widgets/song_context_menu.dart';
 import '../widgets/song_row.dart';
 import 'login_dialog.dart';
@@ -25,6 +28,15 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
   final TextEditingController _filterCtrl = TextEditingController();
   String _query = '';
   bool _deleting = false;
+  MusicPlatform? _platformOverride;
+
+  MusicPlatform _resolvePlatform(WidgetRef ref) {
+    final navPlat = ref.watch(navigationProvider.select((n) => n.sectionPlatform));
+    final active = ref.watch(effectivePlatformProvider);
+    final candidate = _platformOverride ?? navPlat ?? active;
+    if (candidate == MusicPlatform.kugou) return MusicPlatform.kugou;
+    return MusicPlatform.netease;
+  }
 
   @override
   void dispose() {
@@ -32,19 +44,20 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
     super.dispose();
   }
 
-  Future<void> _openLogin() async {
+  Future<void> _openLogin(MusicPlatform platform) async {
     final loggedIn = await showDialog<bool>(
       context: context,
-      builder: (_) => const LoginDialog(
-        initialPlatform: MusicPlatform.netease,
-      ),
+      builder: (_) => LoginDialog(initialPlatform: platform),
     );
     if (loggedIn == true && mounted) {
-      ref.invalidate(cloudDriveProvider);
+      ref.invalidate(cloudDriveByPlatformProvider(platform));
     }
   }
 
-  Future<void> _confirmRemoveFromCloud(CloudSongItem item) async {
+  Future<void> _confirmRemoveFromCloud(
+    MusicPlatform platform,
+    CloudSongItem item,
+  ) async {
     if (_deleting) return;
     final p = context.palette;
     final confirmed = await showDialog<bool>(
@@ -57,7 +70,7 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
           style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
         ),
         content: Text(
-          '确定将「${item.song.name}」从网易云音乐云盘中永久移除吗？',
+          '确定将「${item.song.name}」从${platform.label}云盘中永久移除吗？',
           style: TextStyle(color: Colors.white.withValues(alpha: 0.92)),
         ),
         actions: [
@@ -85,10 +98,10 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
     setState(() => _deleting = true);
     try {
       final res =
-          await NeteaseClient.instance.deleteCloudSongs([item.song.id]);
+          await MusicPlatformService.instance.deleteCloudSongs(platform, [item]);
       if (!mounted) return;
       if (res.ok) {
-        ref.invalidate(cloudDriveProvider);
+        ref.invalidate(cloudDriveByPlatformProvider(platform));
         showAppToast(context, '已从云盘移除「${item.song.name}」');
       } else {
         showAppToast(context, res.error ?? '移除云盘歌曲失败');
@@ -123,8 +136,11 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
   Widget build(BuildContext context) {
     final p = context.palette;
     final auth = ref.watch(authProvider);
-    final isNeteaseLoggedIn = auth.isPlatformLoggedIn(MusicPlatform.netease);
-    final cloudAsync = ref.watch(cloudDriveProvider);
+    final settings = ref.watch(settingsProvider);
+    final selectedPlatform = _resolvePlatform(ref);
+    final isPlatformLoggedIn = auth.isPlatformLoggedIn(selectedPlatform);
+    final cloudAsync =
+        ref.watch(cloudDriveByPlatformProvider(selectedPlatform));
     final localMusic = ref.watch(localMusicProvider);
     final currentSongKey =
         ref.watch(playerProvider.select((s) => s.currentSong?.uniqueKey));
@@ -132,11 +148,16 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
     final isMobile = isMobileUi(context);
     final hPad = responsiveHorizontalPadding(context);
 
-    final cloudData = cloudAsync.asData?.value ?? const CloudDriveData();
+    final cloudData = cloudAsync.asData?.value ??
+        CloudDriveData(platform: selectedPlatform);
     final filteredItems = _filterItems(cloudData.items);
     final playableSongs = filteredItems.map((e) => e.song).toList();
+    final showSwitcher = settings.aggregationMode ||
+        (auth.isPlatformLoggedIn(MusicPlatform.netease) &&
+            auth.isPlatformLoggedIn(MusicPlatform.kugou));
 
     return CustomScrollView(
+      key: RouteStorageScope.scrollKey(context, 'cloud'),
       slivers: [
         SliverToBoxAdapter(
           child: Padding(
@@ -177,20 +198,29 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            '我的云盘',
-                            style: TextStyle(
-                              fontSize: isMobile ? 28 : 32,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: -0.6,
-                              color: p.textPrimary,
-                            ),
+                          Row(
+                            children: [
+                              Text(
+                                '我的云盘',
+                                style: TextStyle(
+                                  fontSize: isMobile ? 28 : 32,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: -0.6,
+                                  color: p.textPrimary,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              PlatformLabelChip(
+                                platform: selectedPlatform,
+                                compact: isMobile,
+                              ),
+                            ],
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            isNeteaseLoggedIn
+                            isPlatformLoggedIn
                                 ? '${cloudData.items.length} 首云盘歌曲'
-                                : '登录后同步网易云音乐云盘曲库',
+                                : '登录后同步${selectedPlatform.label}云盘曲库',
                             style: TextStyle(
                               fontSize: 13.5,
                               color: p.textSecondary,
@@ -199,7 +229,7 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
                         ],
                       ),
                     ),
-                    if (isNeteaseLoggedIn) ...[
+                    if (isPlatformLoggedIn) ...[
                       if (cloudAsync.isLoading)
                         const Padding(
                           padding: EdgeInsets.only(right: 10),
@@ -207,7 +237,9 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
                         ),
                       IconButton(
                         tooltip: '刷新云盘歌曲',
-                        onPressed: () => ref.invalidate(cloudDriveProvider),
+                        onPressed: () => ref.invalidate(
+                          cloudDriveByPlatformProvider(selectedPlatform),
+                        ),
                         icon: Icon(
                           CupertinoIcons.refresh,
                           size: 18,
@@ -217,11 +249,48 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
                     ],
                   ],
                 ),
-                if (auth.isLoggedIn && cloudData.maxSizeBytes > 0) ...[
+                if (showSwitcher) ...[
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final plat in const [
+                        MusicPlatform.netease,
+                        MusicPlatform.kugou,
+                      ])
+                        ChoiceChip(
+                          label: Text('${plat.code} ${plat.shortLabel}云盘'),
+                          selected: selectedPlatform == plat,
+                          selectedColor: Color(plat.colorValue),
+                          backgroundColor: p.surfaceCard,
+                          side: BorderSide(
+                            color: selectedPlatform == plat
+                                ? Color(plat.colorValue)
+                                : p.divider,
+                          ),
+                          labelStyle: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: selectedPlatform == plat
+                                ? Colors.white
+                                : p.textPrimary,
+                          ),
+                          showCheckmark: false,
+                          onSelected: (_) => setState(() {
+                            _platformOverride = plat;
+                            _filterCtrl.clear();
+                            _query = '';
+                          }),
+                        ),
+                    ],
+                  ),
+                ],
+                if (isPlatformLoggedIn && cloudData.maxSizeBytes > 0) ...[
                   const SizedBox(height: 14),
                   _CloudStorageCard(data: cloudData),
                 ],
-                if (auth.isLoggedIn && cloudData.items.isNotEmpty) ...[
+                if (isPlatformLoggedIn && cloudData.items.isNotEmpty) ...[
                   const SizedBox(height: 14),
                   Wrap(
                     spacing: 12,
@@ -278,8 +347,10 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
                         child: TextField(
                           controller: _filterCtrl,
                           onChanged: (v) => setState(() => _query = v),
+                          textAlignVertical: TextAlignVertical.center,
                           style: TextStyle(fontSize: 13, color: p.textPrimary),
                           decoration: InputDecoration(
+                            isDense: true,
                             hintText: '搜索云盘歌名 / 歌手 / 专辑',
                             hintStyle: TextStyle(
                               fontSize: 12.5,
@@ -289,6 +360,10 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
                               CupertinoIcons.search,
                               size: 15,
                               color: p.textSecondary,
+                            ),
+                            prefixIconConstraints: const BoxConstraints(
+                              minWidth: 34,
+                              minHeight: 34,
                             ),
                             suffixIcon: _query.isNotEmpty
                                 ? IconButton(
@@ -331,27 +406,27 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
             ),
           ),
         ),
-        if (!isNeteaseLoggedIn)
+        if (!isPlatformLoggedIn)
           SliverFillRemaining(
             hasScrollBody: false,
             child: _CloudMessageState(
               icon: CupertinoIcons.cloud_fill,
-              title: '登录后访问网易云音乐云盘',
+              title: '登录后访问${selectedPlatform.label}云盘',
               subtitle: '同步你上传的私人无损音频，支持跨端播放、歌词与本地下载',
               actionLabel: '立即登录',
-              onAction: _openLogin,
+              onAction: () => _openLogin(selectedPlatform),
             ),
           )
         else if (cloudAsync.isLoading && !cloudAsync.hasValue)
-          const SliverFillRemaining(
+          SliverFillRemaining(
             hasScrollBody: false,
             child: Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  CupertinoActivityIndicator(radius: 13),
-                  SizedBox(height: 12),
-                  Text('正在同步网易云音乐云盘...'),
+                  const CupertinoActivityIndicator(radius: 13),
+                  const SizedBox(height: 12),
+                  Text('正在同步${selectedPlatform.label}云盘...'),
                 ],
               ),
             ),
@@ -364,16 +439,18 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
               title: '云盘加载失败',
               subtitle: '${cloudAsync.error}',
               actionLabel: '重试',
-              onAction: () => ref.invalidate(cloudDriveProvider),
+              onAction: () => ref.invalidate(
+                cloudDriveByPlatformProvider(selectedPlatform),
+              ),
             ),
           )
         else if (cloudData.items.isEmpty)
-          const SliverFillRemaining(
+          SliverFillRemaining(
             hasScrollBody: false,
             child: _CloudMessageState(
               icon: CupertinoIcons.cloud,
               title: '云盘中还没有歌曲',
-              subtitle: '在网易云音乐官方端上传的音频会自动同步显示在这里',
+              subtitle: '在${selectedPlatform.label}官方端上传的音频会自动同步显示在这里',
             ),
           )
         else if (filteredItems.isEmpty)
@@ -413,7 +490,7 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
                   onTap: () => ref
                       .read(playerProvider.notifier)
                       .playQueue(playableSongs, initialIndex: index),
-                  onToggleLike: item.isMatched && isNeteaseLoggedIn
+                  onToggleLike: item.isMatched && isPlatformLoggedIn
                       ? () async {
                           final res = await ref
                               .read(authProvider.notifier)
@@ -428,14 +505,16 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
                     ref: ref,
                     globalPosition: details.globalPosition,
                     song: song,
-                    onRemoveFromCloud: () => _confirmRemoveFromCloud(item),
+                    onRemoveFromCloud: () =>
+                        _confirmRemoveFromCloud(selectedPlatform, item),
                   ),
                   onMorePressed: (pos) => showSongContextMenu(
                     context: context,
                     ref: ref,
                     globalPosition: pos,
                     song: song,
-                    onRemoveFromCloud: () => _confirmRemoveFromCloud(item),
+                    onRemoveFromCloud: () =>
+                        _confirmRemoveFromCloud(selectedPlatform, item),
                   ),
                 );
               },

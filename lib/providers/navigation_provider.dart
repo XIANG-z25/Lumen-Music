@@ -35,6 +35,7 @@ class NavigationState {
   final NavTransition transition;
   final int searchFocusSeq;
   final bool searchFocusRequested;
+  final int routeId;
 
   const NavigationState({
     this.section = AppSection.listenNow,
@@ -49,6 +50,7 @@ class NavigationState {
     this.transition = NavTransition.tab,
     this.searchFocusSeq = 0,
     this.searchFocusRequested = false,
+    this.routeId = 0,
   });
 
   int? get selectedPlaylistId => selectedPlaylistTarget?.id;
@@ -68,7 +70,8 @@ class NavigationState {
           '${section.name}-${selectedArtistTarget?.stableKey ?? 'none'}',
         AppSection.createdPlaylists ||
         AppSection.subscribedPlaylists ||
-        AppSection.subscribedAlbums =>
+        AppSection.subscribedAlbums ||
+        AppSection.cloudDrive =>
           '${section.name}-${sectionPlatform?.code ?? 'all'}',
         _ => section.name,
       };
@@ -87,6 +90,7 @@ class NavigationState {
     NavTransition? transition,
     int? searchFocusSeq,
     bool? searchFocusRequested,
+    int? routeId,
   }) {
     return NavigationState(
       section: section ?? this.section,
@@ -104,12 +108,14 @@ class NavigationState {
       transition: transition ?? this.transition,
       searchFocusSeq: searchFocusSeq ?? this.searchFocusSeq,
       searchFocusRequested: searchFocusRequested ?? this.searchFocusRequested,
+      routeId: routeId ?? this.routeId,
     );
   }
 }
 
 class NavigationNotifier extends Notifier<NavigationState> {
   final List<NavigationState> _history = [];
+  int _nextRouteId = 1;
 
   @override
   NavigationState build() => const NavigationState();
@@ -123,6 +129,8 @@ class NavigationNotifier extends Notifier<NavigationState> {
 
   void goToSection(AppSection section, {MusicPlatform? platform}) {
     _history.clear();
+    final sameRoot =
+        state.section == section && state.sectionPlatform == platform;
     state = state.copyWith(
       section: section,
       sectionPlatform: platform,
@@ -131,6 +139,7 @@ class NavigationNotifier extends Notifier<NavigationState> {
       canGoBack: false,
       transition: NavTransition.tab,
       searchFocusRequested: false,
+      routeId: sameRoot ? state.routeId : _nextRouteId++,
     );
   }
 
@@ -145,6 +154,7 @@ class NavigationNotifier extends Notifier<NavigationState> {
       canGoBack: true,
       transition: NavTransition.push,
       searchFocusRequested: false,
+      routeId: _nextRouteId++,
     );
   }
 
@@ -164,6 +174,7 @@ class NavigationNotifier extends Notifier<NavigationState> {
       canGoBack: true,
       transition: NavTransition.push,
       searchFocusRequested: false,
+      routeId: _nextRouteId++,
     );
   }
 
@@ -203,6 +214,7 @@ class NavigationNotifier extends Notifier<NavigationState> {
       canGoBack: true,
       transition: NavTransition.push,
       searchFocusRequested: false,
+      routeId: _nextRouteId++,
     );
   }
 
@@ -233,6 +245,7 @@ class NavigationNotifier extends Notifier<NavigationState> {
       canGoBack: true,
       transition: NavTransition.push,
       searchFocusRequested: false,
+      routeId: _nextRouteId++,
     );
   }
 
@@ -256,7 +269,8 @@ class NavigationNotifier extends Notifier<NavigationState> {
 
   void openSearch(String query) {
     final alreadyOnSearch = state.section == AppSection.search;
-    if (!alreadyOnSearch || state.searchQuery != query) {
+    final queryChanged = state.searchQuery != query;
+    if (!alreadyOnSearch || queryChanged) {
       _pushHistory();
     }
     state = state.copyWith(
@@ -266,11 +280,13 @@ class NavigationNotifier extends Notifier<NavigationState> {
       canGoBack: _history.isNotEmpty,
       transition: alreadyOnSearch ? NavTransition.tab : NavTransition.push,
       searchFocusRequested: false,
+      routeId: (!alreadyOnSearch || queryChanged) ? _nextRouteId++ : state.routeId,
     );
   }
 
   void requestSearchFocus() {
     _history.clear();
+    final changedSection = state.section != AppSection.search;
     state = state.copyWith(
       section: AppSection.search,
       showLyricsOverlay: false,
@@ -278,6 +294,7 @@ class NavigationNotifier extends Notifier<NavigationState> {
       transition: NavTransition.tab,
       searchFocusSeq: state.searchFocusSeq + 1,
       searchFocusRequested: true,
+      routeId: changedSection ? _nextRouteId++ : state.routeId,
     );
   }
 
@@ -295,6 +312,7 @@ class NavigationNotifier extends Notifier<NavigationState> {
       canGoBack: true,
       transition: NavTransition.push,
       searchFocusRequested: false,
+      routeId: _nextRouteId++,
     );
   }
 

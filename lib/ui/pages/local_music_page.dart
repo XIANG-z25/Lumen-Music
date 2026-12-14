@@ -10,6 +10,7 @@ import '../../providers/local_music_provider.dart';
 import '../../providers/navigation_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../theme/apple_music_theme.dart';
+import '../widgets/route_scroll_scope.dart';
 import '../widgets/song_context_menu.dart';
 import '../widgets/song_row.dart';
 
@@ -116,6 +117,7 @@ class _LocalMusicPageState extends ConsumerState<LocalMusicPage> {
     final hPad = responsiveHorizontalPadding(context);
 
     return CustomScrollView(
+      key: RouteStorageScope.scrollKey(context, 'local'),
       slivers: [
         SliverToBoxAdapter(
           child: Padding(

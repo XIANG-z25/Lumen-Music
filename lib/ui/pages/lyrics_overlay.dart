@@ -1,5 +1,5 @@
+import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -11,6 +11,7 @@ import '../../providers/navigation_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../theme/apple_music_theme.dart';
+import '../widgets/adaptive_blur.dart';
 import '../widgets/album_art.dart';
 import '../widgets/artist_links.dart';
 import '../widgets/platform_badge.dart';
@@ -56,55 +57,54 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final player = ref.watch(playerProvider);
-    final auth = ref.watch(authProvider);
-    final settings = ref.watch(settingsProvider);
-    final song = player.currentSong;
-
-    final activeIdx = player.activeLyricIndex;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _scrollToActiveLine(activeIdx);
-    });
+    final song = ref.watch(playerProvider.select((s) => s.currentSong));
 
     return Material(
       color: AppleMusicColors.windowBg,
       child: Stack(
         fit: StackFit.expand,
         children: [
-          if (song != null &&
-              (song.coverUrl.trim().startsWith('http://') ||
-                  song.coverUrl.trim().startsWith('https://')))
-            Builder(
-              builder: (context) {
-                final resolved = NeteaseNetworkImage.resolveArtworkUrl(
-                  song.coverUrl,
-                  targetPx: 400,
-                );
-                return Image(
-                  image: NeteaseNetworkImage(
-                    resolved.primary,
-                    fallbackUrl: resolved.fallback,
+          RepaintBoundary(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (song != null &&
+                    (song.coverUrl.trim().startsWith('http://') ||
+                        song.coverUrl.trim().startsWith('https://')))
+                  Builder(
+                    builder: (context) {
+                      final resolved = NeteaseNetworkImage.resolveArtworkUrl(
+                        song.coverUrl,
+                        targetPx: 400,
+                      );
+                      return Image(
+                        image: NeteaseNetworkImage(
+                          resolved.primary,
+                          fallbackUrl: resolved.fallback,
+                        ),
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                      );
+                    },
                   ),
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                );
-              },
-            ),
-          ClipRect(
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 80, sigmaY: 80),
-              child: Container(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Colors.black.withValues(alpha: 0.55),
-                      Colors.black.withValues(alpha: 0.78),
-                    ],
+                AdaptiveFrostedBlur(
+                  sigma: 80,
+                  androidMaxSigma: 36,
+                  fallbackColor: Colors.black.withValues(alpha: 0.84),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.black.withValues(alpha: 0.55),
+                          Colors.black.withValues(alpha: 0.78),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
-              ),
+              ],
             ),
           ),
           SafeArea(
@@ -174,22 +174,14 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
                               return _buildMobilePortraitView(
                                 context,
                                 p,
-                                player,
-                                auth,
-                                settings,
                                 song,
-                                activeIdx,
                                 constraints,
                               );
                             }
                             return _buildDesktopWideView(
                               context,
                               p,
-                              player,
-                              auth,
-                              settings,
                               song,
-                              activeIdx,
                             );
                           },
                         ),
@@ -205,158 +197,200 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
   Widget _buildLikeButton(
     BuildContext context,
     ThemePalette p,
-    AuthState auth,
     SongItem song,
   ) {
-    final isPlatformLoggedIn = auth.isPlatformLoggedIn(song.platform);
-    final isLiked = auth.isSongLiked(song);
-    return Tooltip(
-      message: song.isLocal
-          ? '本地歌曲'
-          : (isPlatformLoggedIn
-              ? (isLiked ? '取消喜欢' : '添加到「我喜欢的音乐」')
-              : '登录${song.platform.label}后添加到「我喜欢的音乐」'),
-      child: IconButton(
-        onPressed: song.isLocal
-            ? null
-            : () async {
-                if (!isPlatformLoggedIn) {
-                  await showDialog<bool>(
-                    context: context,
-                    builder: (_) =>
-                        LoginDialog(initialPlatform: song.platform),
-                  );
-                  return;
-                }
-                final res = await ref
-                    .read(authProvider.notifier)
-                    .toggleLikeSong(song);
-                if (context.mounted) {
-                  showAppToast(context, res.message);
-                }
-              },
-        icon: Icon(
-          isLiked ? CupertinoIcons.heart_fill : CupertinoIcons.heart,
-          color: isLiked ? p.accent : Colors.white70,
-        ),
+    return Consumer(
+      builder: (context, ref, _) {
+        final isPlatformLoggedIn = song.isLocal
+            ? false
+            : ref.watch(
+                authProvider.select((a) => a.isPlatformLoggedIn(song.platform)),
+              );
+        final isLiked = song.isLocal
+            ? false
+            : ref.watch(authProvider.select((a) => a.isSongLiked(song)));
+        return Tooltip(
+          message: song.isLocal
+              ? '本地歌曲'
+              : (isPlatformLoggedIn
+                  ? (isLiked ? '取消喜欢' : '添加到「我喜欢的音乐」')
+                  : '登录${song.platform.label}后添加到「我喜欢的音乐」'),
+          child: IconButton(
+            onPressed: song.isLocal
+                ? null
+                : () async {
+                    if (!isPlatformLoggedIn) {
+                      await showDialog<bool>(
+                        context: context,
+                        builder: (_) =>
+                            LoginDialog(initialPlatform: song.platform),
+                      );
+                      return;
+                    }
+                    final res = await ref
+                        .read(authProvider.notifier)
+                        .toggleLikeSong(song);
+                    if (context.mounted) {
+                      showAppToast(context, res.message);
+                    }
+                  },
+            icon: Icon(
+              isLiked ? CupertinoIcons.heart_fill : CupertinoIcons.heart,
+              color: isLiked ? p.accent : Colors.white70,
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildProgressSlider() {
+    return RepaintBoundary(
+      child: Consumer(
+        builder: (context, ref, _) {
+          final duration =
+              ref.watch(playerProvider.select((s) => s.duration));
+          final notifier = ref.read(playerProvider.notifier);
+          return ValueListenableBuilder<Duration>(
+            valueListenable: notifier.positionNotifier,
+            builder: (context, livePos, _) {
+              final position = Platform.isAndroid || livePos > Duration.zero
+                  ? livePos
+                  : ref.watch(playerProvider.select((s) => s.position));
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SliderTheme(
+                    data: SliderThemeData(
+                      trackHeight: 4,
+                      thumbShape:
+                          const RoundSliderThumbShape(enabledThumbRadius: 6),
+                      overlayShape: SliderComponentShape.noOverlay,
+                      activeTrackColor: Colors.white,
+                      inactiveTrackColor: Colors.white.withValues(alpha: 0.22),
+                      thumbColor: Colors.white,
+                    ),
+                    child: Slider(
+                      value: duration.inMilliseconds > 0
+                          ? (position.inMilliseconds / duration.inMilliseconds)
+                              .clamp(0.0, 1.0)
+                          : 0.0,
+                      onChanged: (v) {
+                        final target = Duration(
+                          milliseconds:
+                              (v * duration.inMilliseconds).round(),
+                        );
+                        ref.read(playerProvider.notifier).seek(target);
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        formatDuration(position),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Colors.white60,
+                        ),
+                      ),
+                      Text(
+                        formatDuration(duration),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Colors.white60,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              );
+            },
+          );
+        },
       ),
     );
   }
 
-  Widget _buildProgressSlider(PlayerState player) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        SliderTheme(
-          data: SliderThemeData(
-            trackHeight: 4,
-            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-            overlayShape: SliderComponentShape.noOverlay,
-            activeTrackColor: Colors.white,
-            inactiveTrackColor: Colors.white.withValues(alpha: 0.22),
-            thumbColor: Colors.white,
-          ),
-          child: Slider(
-            value: player.duration.inMilliseconds > 0
-                ? (player.position.inMilliseconds /
-                        player.duration.inMilliseconds)
-                    .clamp(0.0, 1.0)
-                : 0.0,
-            onChanged: (v) {
-              final target = Duration(
-                milliseconds:
-                    (v * player.duration.inMilliseconds).round(),
-              );
-              ref.read(playerProvider.notifier).seek(target);
-            },
-          ),
-        ),
-        const SizedBox(height: 6),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              formatDuration(player.position),
-              style: const TextStyle(fontSize: 12, color: Colors.white60),
-            ),
-            Text(
-              formatDuration(player.duration),
-              style: const TextStyle(fontSize: 12, color: Colors.white60),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
   Widget _buildTransportRow(
-    ThemePalette p,
-    PlayerState player, {
+    ThemePalette p, {
     bool showModes = false,
   }) {
-    final repeatIcon = switch (player.repeatMode) {
-      PlayRepeatMode.off => CupertinoIcons.repeat,
-      PlayRepeatMode.all => CupertinoIcons.repeat,
-      PlayRepeatMode.one => CupertinoIcons.repeat_1,
-    };
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-      children: [
-        if (showModes)
-          IconButton(
-            onPressed: () =>
-                ref.read(playerProvider.notifier).toggleShuffle(),
-            icon: Icon(
-              CupertinoIcons.shuffle,
-              size: 20,
-              color: player.isShuffled ? p.accent : Colors.white60,
+    return Consumer(
+      builder: (context, ref, _) {
+        final isPlaying =
+            ref.watch(playerProvider.select((s) => s.isPlaying));
+        final isShuffled =
+            ref.watch(playerProvider.select((s) => s.isShuffled));
+        final repeatMode =
+            ref.watch(playerProvider.select((s) => s.repeatMode));
+        final repeatIcon = switch (repeatMode) {
+          PlayRepeatMode.off => CupertinoIcons.repeat,
+          PlayRepeatMode.all => CupertinoIcons.repeat,
+          PlayRepeatMode.one => CupertinoIcons.repeat_1,
+        };
+        return Row(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          children: [
+            if (showModes)
+              IconButton(
+                onPressed: () =>
+                    ref.read(playerProvider.notifier).toggleShuffle(),
+                icon: Icon(
+                  CupertinoIcons.shuffle,
+                  size: 20,
+                  color: isShuffled ? p.accent : Colors.white60,
+                ),
+              ),
+            IconButton(
+              onPressed: () => ref.read(playerProvider.notifier).previous(),
+              icon: const Icon(
+                CupertinoIcons.backward_fill,
+                size: 30,
+                color: Colors.white,
+              ),
             ),
-          ),
-        IconButton(
-          onPressed: () => ref.read(playerProvider.notifier).previous(),
-          icon: const Icon(
-            CupertinoIcons.backward_fill,
-            size: 30,
-            color: Colors.white,
-          ),
-        ),
-        IconButton(
-          onPressed: () => ref.read(playerProvider.notifier).togglePlayPause(),
-          icon: Icon(
-            player.isPlaying
-                ? CupertinoIcons.pause_fill
-                : CupertinoIcons.play_fill,
-            size: 42,
-            color: Colors.white,
-          ),
-        ),
-        IconButton(
-          onPressed: () => ref.read(playerProvider.notifier).next(),
-          icon: const Icon(
-            CupertinoIcons.forward_fill,
-            size: 30,
-            color: Colors.white,
-          ),
-        ),
-        if (showModes)
-          IconButton(
-            onPressed: () =>
-                ref.read(playerProvider.notifier).cycleRepeatMode(),
-            icon: Icon(
-              repeatIcon,
-              size: 20,
-              color: player.repeatMode != PlayRepeatMode.off
-                  ? p.accent
-                  : Colors.white60,
+            IconButton(
+              onPressed: () =>
+                  ref.read(playerProvider.notifier).togglePlayPause(),
+              icon: Icon(
+                isPlaying
+                    ? CupertinoIcons.pause_fill
+                    : CupertinoIcons.play_fill,
+                size: 42,
+                color: Colors.white,
+              ),
             ),
-          ),
-      ],
+            IconButton(
+              onPressed: () => ref.read(playerProvider.notifier).next(),
+              icon: const Icon(
+                CupertinoIcons.forward_fill,
+                size: 30,
+                color: Colors.white,
+              ),
+            ),
+            if (showModes)
+              IconButton(
+                onPressed: () =>
+                    ref.read(playerProvider.notifier).cycleRepeatMode(),
+                icon: Icon(
+                  repeatIcon,
+                  size: 20,
+                  color: repeatMode != PlayRepeatMode.off
+                      ? p.accent
+                      : Colors.white60,
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 
   Future<void> _showMobileQualitySheet(
     BuildContext context,
-    PlayerState player,
+    AudioQuality preferredQuality,
   ) async {
     await showModalBottomSheet<void>(
       context: context,
@@ -395,7 +429,7 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
                           color: p.textPrimary,
                         ),
                       ),
-                      trailing: player.preferredQuality == q
+                      trailing: preferredQuality == q
                           ? Icon(CupertinoIcons.checkmark, color: p.accent)
                           : null,
                       onTap: () {
@@ -414,14 +448,296 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
     );
   }
 
+  static IconData _audioOutputIcon(AudioOutputKind kind) => switch (kind) {
+        AudioOutputKind.speaker => CupertinoIcons.speaker_2_fill,
+        AudioOutputKind.headphone => CupertinoIcons.headphones,
+        AudioOutputKind.bluetooth => Icons.bluetooth_audio_rounded,
+        AudioOutputKind.auto || AudioOutputKind.other =>
+          CupertinoIcons.speaker_2_fill,
+      };
+
+  static String _channelChipLabel(AudioOutputKind kind, String? label) {
+    if (kind == AudioOutputKind.speaker) {
+      return Platform.isAndroid ? '手机' : '扬声器';
+    }
+    if (label != null && label.trim().isNotEmpty) {
+      return label.trim();
+    }
+    return kind.shortLabel;
+  }
+
+  Future<void> _showAudioChannelSheet(BuildContext context) async {
+    await ref.read(playerProvider.notifier).refreshAudioOutputDevices();
+    if (!context.mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) {
+        return Consumer(
+          builder: (ctx, sheetRef, _) {
+            final p = ctx.palette;
+            final devices = sheetRef.watch(
+              playerProvider.select((s) => s.audioOutputDevices),
+            );
+            final displayList = devices.isNotEmpty
+                ? devices
+                : const [
+                    AudioOutputDevice(
+                      id: 'auto',
+                      name: '自动（跟随系统默认）',
+                      kind: AudioOutputKind.auto,
+                      isActive: true,
+                    ),
+                  ];
+
+            return Material(
+              color: p.surfaceCard,
+              borderRadius:
+                  const BorderRadius.vertical(top: Radius.circular(20)),
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            '播放渠道',
+                            style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
+                              color: p.textPrimary,
+                            ),
+                          ),
+                          const Spacer(),
+                          IconButton(
+                            tooltip: '刷新输出设备',
+                            onPressed: () => sheetRef
+                                .read(playerProvider.notifier)
+                                .refreshAudioOutputDevices(),
+                            icon: Icon(
+                              CupertinoIcons.refresh,
+                              size: 18,
+                              color: p.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 280),
+                        child: ListView(
+                          shrinkWrap: true,
+                          children: [
+                            for (final dev in displayList)
+                              ListTile(
+                                enabled: dev.isConnected,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                leading: Icon(
+                                  _audioOutputIcon(dev.kind),
+                                  size: 20,
+                                  color: dev.isActive
+                                      ? p.accent
+                                      : (dev.isConnected
+                                          ? p.textPrimary
+                                          : p.textTertiary),
+                                ),
+                                title: Text(
+                                  dev.name,
+                                  style: TextStyle(
+                                    fontWeight: dev.isActive
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                    color: dev.isConnected
+                                        ? p.textPrimary
+                                        : p.textTertiary,
+                                  ),
+                                ),
+                                trailing: dev.isActive
+                                    ? Icon(
+                                        CupertinoIcons.checkmark,
+                                        color: p.accent,
+                                      )
+                                    : null,
+                                onTap: !dev.isConnected
+                                    ? null
+                                    : () async {
+                                        Navigator.of(sheetCtx).pop();
+                                        final msg = await ref
+                                            .read(playerProvider.notifier)
+                                            .setAudioOutputDevice(dev);
+                                        if (context.mounted && msg != null) {
+                                          showAppToast(context, msg);
+                                        }
+                                      },
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (Platform.isAndroid) ...[
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            onPressed: () async {
+                              Navigator.of(sheetCtx).pop();
+                              await ref
+                                  .read(playerProvider.notifier)
+                                  .openSystemAudioOutputSwitcher();
+                            },
+                            icon: Icon(
+                              CupertinoIcons.slider_horizontal_3,
+                              size: 16,
+                              color: p.accent,
+                            ),
+                            label: Text(
+                              '打开系统音频输出切换面板',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                                color: p.accent,
+                              ),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              side: BorderSide(
+                                color: p.accent.withValues(alpha: 0.45),
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              padding: const EdgeInsets.symmetric(vertical: 11),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildQualityAndChannelPills(BuildContext context) {
+    return Consumer(
+      builder: (context, ref, _) {
+        final preferredQuality = ref.watch(
+          playerProvider.select((s) => s.preferredQuality),
+        );
+        final actualQualityLabel = ref.watch(
+          playerProvider.select((s) => s.actualQualityLabel),
+        );
+        final channelKind = ref.watch(
+          playerProvider.select((s) => s.selectedAudioDeviceKind),
+        );
+        final channelLabel = ref.watch(
+          playerProvider.select((s) => s.selectedAudioDeviceLabel),
+        );
+        final pillText = _channelChipLabel(channelKind, channelLabel);
+
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            GestureDetector(
+              onTap: () => _showMobileQualitySheet(context, preferredQuality),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  actualQualityLabel ?? preferredQuality.label,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Tooltip(
+              message: '选择播放渠道（手机/耳机/输出设备）',
+              child: GestureDetector(
+                onTap: () => _showAudioChannelSheet(context),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        _audioOutputIcon(channelKind),
+                        size: 12.5,
+                        color: Colors.white,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        pillText,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildAnimatedArtwork({
+    required String url,
+    required double size,
+    required double borderRadius,
+    required double pausedScale,
+  }) {
+    return Consumer(
+      builder: (context, ref, _) {
+        final isPlaying =
+            ref.watch(playerProvider.select((s) => s.isPlaying));
+        return AnimatedScale(
+          scale: isPlaying ? 1.0 : pausedScale,
+          duration: const Duration(milliseconds: 350),
+          curve: Curves.easeOutCubic,
+          child: AlbumArt(
+            url: url,
+            size: size,
+            borderRadius: borderRadius,
+            withShadow: true,
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildMobilePortraitView(
     BuildContext context,
     ThemePalette p,
-    PlayerState player,
-    AuthState auth,
-    SettingsState settings,
     SongItem song,
-    int activeIdx,
     BoxConstraints constraints,
   ) {
     final isCompactWindow = constraints.maxHeight < 540;
@@ -461,16 +777,11 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
                       key: const ValueKey('mobile-cover-view'),
                       children: [
                         const Spacer(),
-                        AnimatedScale(
-                          scale: player.isPlaying ? 1.0 : 0.92,
-                          duration: const Duration(milliseconds: 350),
-                          curve: Curves.easeOutCubic,
-                          child: AlbumArt(
-                            url: song.coverUrl,
-                            size: artSize,
-                            borderRadius: isCompactWindow ? 12 : 16,
-                            withShadow: true,
-                          ),
+                        _buildAnimatedArtwork(
+                          url: song.coverUrl,
+                          size: artSize,
+                          borderRadius: isCompactWindow ? 12 : 16,
+                          pausedScale: 0.92,
                         ),
                         const Spacer(),
                         Row(
@@ -520,7 +831,7 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
                                 ],
                               ),
                             ),
-                            _buildLikeButton(context, p, auth, song),
+                            _buildLikeButton(context, p, song),
                             Builder(
                               builder: (btnCtx) => IconButton(
                                 onPressed: () {
@@ -550,9 +861,9 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
                           ],
                         ),
                         SizedBox(height: isCompactWindow ? 6 : 14),
-                        _buildProgressSlider(player),
+                        _buildProgressSlider(),
                         SizedBox(height: isCompactWindow ? 2 : 10),
-                        _buildTransportRow(p, player, showModes: true),
+                        _buildTransportRow(p, showModes: true),
                         SizedBox(height: isCompactWindow ? 2 : 10),
                       ],
                     )
@@ -600,22 +911,17 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
                                 ],
                               ),
                             ),
-                            _buildLikeButton(context, p, auth, song),
+                            _buildLikeButton(context, p, song),
                           ],
                         ),
                         SizedBox(height: isCompactWindow ? 6 : 12),
                         Expanded(
-                          child: _buildLyricsList(
-                            player,
-                            activeIdx,
-                            settings.lyricFontScale * 0.88,
-                            settings.showLyricTranslation,
-                          ),
+                          child: _buildLyricsList(scaleFactor: 0.88),
                         ),
                         SizedBox(height: isCompactWindow ? 4 : 8),
-                        _buildProgressSlider(player),
+                        _buildProgressSlider(),
                         const SizedBox(height: 4),
-                        _buildTransportRow(p, player),
+                        _buildTransportRow(p),
                       ],
                     ),
             ),
@@ -642,24 +948,11 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
                   ),
                 ),
               ),
-              GestureDetector(
-                onTap: () => _showMobileQualitySheet(context, player),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    player.actualQualityLabel ?? player.preferredQuality.label,
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.white,
-                    ),
+              Expanded(
+                child: Center(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: _buildQualityAndChannelPills(context),
                   ),
                 ),
               ),
@@ -686,11 +979,7 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
   Widget _buildDesktopWideView(
     BuildContext context,
     ThemePalette p,
-    PlayerState player,
-    AuthState auth,
-    SettingsState settings,
     SongItem song,
-    int activeIdx,
   ) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 56),
@@ -706,16 +995,11 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Center(
-                      child: AnimatedScale(
-                        scale: player.isPlaying ? 1.0 : 0.93,
-                        duration: const Duration(milliseconds: 350),
-                        curve: Curves.easeOutCubic,
-                        child: AlbumArt(
-                          url: song.coverUrl,
-                          size: 330,
-                          borderRadius: 14,
-                          withShadow: true,
-                        ),
+                      child: _buildAnimatedArtwork(
+                        url: song.coverUrl,
+                        size: 330,
+                        borderRadius: 14,
+                        pausedScale: 0.93,
                       ),
                     ),
                     const SizedBox(height: 28),
@@ -769,13 +1053,17 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
                             ],
                           ),
                         ),
-                        _buildLikeButton(context, p, auth, song),
+                        _buildLikeButton(context, p, song),
                       ],
                     ),
                     const SizedBox(height: 16),
-                    _buildProgressSlider(player),
+                    _buildProgressSlider(),
                     const SizedBox(height: 16),
-                    _buildTransportRow(p, player),
+                    _buildTransportRow(p),
+                    const SizedBox(height: 14),
+                    Center(
+                      child: _buildQualityAndChannelPills(context),
+                    ),
                   ],
                 ),
               ),
@@ -784,111 +1072,129 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
           const SizedBox(width: 48),
           Expanded(
             flex: 6,
-            child: _buildLyricsList(
-              player,
-              activeIdx,
-              settings.lyricFontScale,
-              settings.showLyricTranslation,
-            ),
+            child: _buildLyricsList(),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildLyricsList(
-    PlayerState player,
-    int activeIdx,
-    double fontScale,
-    bool showTranslation,
-  ) {
-    if (player.isPureMusic) {
-      return const Center(
-        child: Text(
-          '纯音乐，请欣赏',
-          style: TextStyle(
-            fontSize: 24,
-            fontWeight: FontWeight.w600,
-            color: Colors.white70,
-          ),
-        ),
-      );
-    }
+  Widget _buildLyricsList({double scaleFactor = 1.0}) {
+    return RepaintBoundary(
+      child: Consumer(
+        builder: (context, ref, _) {
+          final isPureMusic =
+              ref.watch(playerProvider.select((s) => s.isPureMusic));
+          final lyrics = ref.watch(playerProvider.select((s) => s.lyrics));
+          final lyricFontScale = ref.watch(
+            settingsProvider.select((s) => s.lyricFontScale),
+          );
+          final showTranslation = ref.watch(
+            settingsProvider.select((s) => s.showLyricTranslation),
+          );
+          final fontScale = lyricFontScale * scaleFactor;
+          final notifier = ref.read(playerProvider.notifier);
 
-    if (player.lyrics.isEmpty) {
-      return const Center(
-        child: Text(
-          '暂无歌词',
-          style: TextStyle(
-            fontSize: 22,
-            fontWeight: FontWeight.w600,
-            color: Colors.white54,
-          ),
-        ),
-      );
-    }
-
-    return ShaderMask(
-      shaderCallback: (bounds) => const LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [
-          Colors.transparent,
-          Colors.white,
-          Colors.white,
-          Colors.transparent,
-        ],
-        stops: [0.0, 0.12, 0.88, 1.0],
-      ).createShader(bounds),
-      blendMode: BlendMode.dstIn,
-      child: ListView.builder(
-        controller: _scrollController,
-        padding: const EdgeInsets.symmetric(vertical: 140),
-        itemCount: player.lyrics.length,
-        itemBuilder: (context, index) {
-          final line = player.lyrics[index];
-          final isActive = index == activeIdx;
-          return MouseRegion(
-            cursor: SystemMouseCursors.click,
-            child: GestureDetector(
-              onTap: () =>
-                  ref.read(playerProvider.notifier).seek(line.timestamp),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                child: AnimatedDefaultTextStyle(
-                  duration: const Duration(milliseconds: 240),
-                  style: TextStyle(
-                    fontSize: (isActive ? 28 : 23) * fontScale,
-                    fontWeight: FontWeight.w700,
-                    height: 1.32,
-                    color: isActive
-                        ? Colors.white
-                        : Colors.white.withValues(alpha: 0.34),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(line.text),
-                      if (showTranslation &&
-                          line.translation != null &&
-                          line.translation!.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          line.translation!,
-                          style: TextStyle(
-                            fontSize: (isActive ? 17 : 15) * fontScale,
-                            fontWeight: FontWeight.w500,
-                            color: isActive
-                                ? Colors.white.withValues(alpha: 0.82)
-                                : Colors.white.withValues(alpha: 0.26),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
+          if (isPureMusic) {
+            return const Center(
+              child: Text(
+                '纯音乐，请欣赏',
+                style: TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white70,
                 ),
               ),
-            ),
+            );
+          }
+
+          if (lyrics.isEmpty) {
+            return const Center(
+              child: Text(
+                '暂无歌词',
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white54,
+                ),
+              ),
+            );
+          }
+
+          return ValueListenableBuilder<int>(
+            valueListenable: notifier.activeLyricIndexNotifier,
+            builder: (context, activeIdx, _) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                _scrollToActiveLine(activeIdx);
+              });
+              return ShaderMask(
+                shaderCallback: (bounds) => const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.transparent,
+                    Colors.white,
+                    Colors.white,
+                    Colors.transparent,
+                  ],
+                  stops: [0.0, 0.12, 0.88, 1.0],
+                ).createShader(bounds),
+                blendMode: BlendMode.dstIn,
+                child: ListView.builder(
+                  controller: _scrollController,
+                  padding: const EdgeInsets.symmetric(vertical: 140),
+                  itemCount: lyrics.length,
+                  itemBuilder: (context, index) {
+                    final line = lyrics[index];
+                    final isActive = index == activeIdx;
+                    return MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: GestureDetector(
+                        onTap: () => ref
+                            .read(playerProvider.notifier)
+                            .seek(line.timestamp),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          child: AnimatedDefaultTextStyle(
+                            duration: const Duration(milliseconds: 240),
+                            style: TextStyle(
+                              fontSize: (isActive ? 28 : 23) * fontScale,
+                              fontWeight: FontWeight.w700,
+                              height: 1.32,
+                              color: isActive
+                                  ? Colors.white
+                                  : Colors.white.withValues(alpha: 0.34),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(line.text),
+                                if (showTranslation &&
+                                    line.translation != null &&
+                                    line.translation!.isNotEmpty) ...[
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    line.translation!,
+                                    style: TextStyle(
+                                      fontSize:
+                                          (isActive ? 17 : 15) * fontScale,
+                                      fontWeight: FontWeight.w500,
+                                      color: isActive
+                                          ? Colors.white.withValues(alpha: 0.82)
+                                          : Colors.white.withValues(alpha: 0.26),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              );
+            },
           );
         },
       ),

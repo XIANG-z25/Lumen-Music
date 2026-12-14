@@ -12,6 +12,7 @@ import '../../theme/apple_music_theme.dart';
 import '../widgets/album_art.dart';
 import '../widgets/artist_links.dart';
 import '../widgets/platform_badge.dart';
+import '../widgets/route_scroll_scope.dart';
 import '../widgets/song_context_menu.dart';
 import '../widgets/song_row.dart';
 
@@ -298,6 +299,7 @@ class _TrackCollectionDetailView extends ConsumerWidget {
     final bottomPad = isCompact ? 136.0 : 48.0;
 
     return CustomScrollView(
+      key: RouteStorageScope.scrollKey(context, 'collection'),
       slivers: [
         if (navState.canGoBack)
           SliverToBoxAdapter(

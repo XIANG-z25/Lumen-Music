@@ -893,6 +893,74 @@ class NeteaseClient {
     return [];
   }
 
+  Future<List<HotSearchItem>> getHotSearches() async {
+    final out = <HotSearchItem>[];
+    final seen = <String>{};
+
+    void addItem(
+      String word, {
+      String desc = '',
+      int score = 0,
+      int iconType = 0,
+    }) {
+      final clean = word.trim();
+      if (clean.isEmpty || !seen.add(clean.toLowerCase())) return;
+      final badge = switch (iconType) {
+        1 => '热',
+        2 => '新',
+        5 => '飙升',
+        _ => '',
+      };
+      out.add(
+        HotSearchItem(
+          keyword: clean,
+          description: desc.trim(),
+          score: score,
+          badgeLabel: badge,
+          platform: MusicPlatform.netease,
+        ),
+      );
+    }
+
+    try {
+      final res = await _weapiPost('/weapi/hotsearchlist/get', {});
+      final data = res['data'] as List<dynamic>? ?? const [];
+      for (final raw in data) {
+        if (raw is! Map) continue;
+        addItem(
+          (raw['searchWord'] ?? '').toString(),
+          desc: (raw['content'] ?? '').toString(),
+          score: (raw['score'] as num?)?.toInt() ?? 0,
+          iconType: (raw['iconType'] as num?)?.toInt() ?? 0,
+        );
+      }
+    } catch (_) {}
+
+    if (out.isEmpty) {
+      try {
+        final res = await _dio.post(
+          '/api/search/hot',
+          data: 'type=1111',
+          options: Options(contentType: Headers.formUrlEncodedContentType),
+        );
+        final raw = res.data is String ? jsonDecode(res.data as String) : res.data;
+        if (raw is Map) {
+          final hots = raw['result']?['hots'] as List<dynamic>? ?? const [];
+          for (final item in hots) {
+            if (item is Map) {
+              addItem(
+                (item['first'] ?? '').toString(),
+                iconType: (item['iconType'] as num?)?.toInt() ?? 0,
+              );
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    return out.take(20).toList();
+  }
+
   // ---------------------------------------------------------------------------
   // Playback URL & Lyrics
   // ---------------------------------------------------------------------------

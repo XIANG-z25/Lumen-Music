@@ -1476,6 +1476,82 @@ class QQMusicClient {
   // Search
   // ---------------------------------------------------------------------------
 
+  Future<List<HotSearchItem>> getHotSearches() async {
+    final out = <HotSearchItem>[];
+    final seen = <String>{};
+
+    void addItem(
+      String word, {
+      String desc = '',
+      int score = 0,
+      String cover = '',
+    }) {
+      final clean = _cleanHtml(word).trim();
+      if (clean.isEmpty || !seen.add(clean.toLowerCase())) return;
+      out.add(
+        HotSearchItem(
+          keyword: clean,
+          description: _cleanHtml(desc).trim(),
+          score: score,
+          coverUrl: cover.trim().replaceFirst('http://', 'https://'),
+          platform: MusicPlatform.qq,
+        ),
+      );
+    }
+
+    try {
+      final data = await _cgiCall(
+        'music.musicsearch.HotkeyService',
+        'GetHotkeyForQQMusicMobile',
+        {
+          'searchid': '${DateTime.now().millisecondsSinceEpoch}000',
+          'remoteplace': 'txt.yqq.top',
+          'from': 'yqqweb',
+        },
+      );
+      final vec = data['vec_hotkey'] as List<dynamic>? ?? const [];
+      for (final raw in vec) {
+        if (raw is! Map) continue;
+        final title = (raw['title'] ?? raw['query'] ?? '').toString();
+        final desc = (raw['description'] ?? '').toString();
+        final cover = (raw['cover_pic_url'] ?? raw['pic_url'] ?? '').toString();
+        addItem(
+          title,
+          desc: desc,
+          score: _asInt(raw['score']),
+          cover: cover,
+        );
+      }
+    } catch (_) {}
+
+    if (out.isEmpty) {
+      try {
+        final res = await _dio.get(
+          'https://c.y.qq.com/splcloud/fcgi-bin/gethotkey.fcg',
+          queryParameters: const {
+            'format': 'json',
+            'inCharset': 'utf-8',
+            'outCharset': 'utf-8',
+          },
+        );
+        final raw = res.data is String ? jsonDecode(res.data as String) : res.data;
+        if (raw is Map) {
+          final hots = raw['data']?['hotkey'] as List<dynamic>? ?? const [];
+          for (final item in hots) {
+            if (item is Map) {
+              addItem(
+                (item['k'] ?? '').toString(),
+                score: _asInt(item['n']),
+              );
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    return out.take(20).toList();
+  }
+
   Future<List<SongItem>> searchSongs(String keywords, {int limit = 30}) async {
     final trimmed = keywords.trim();
     if (trimmed.isEmpty) return [];

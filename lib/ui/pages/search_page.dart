@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -15,6 +17,7 @@ import '../widgets/album_art.dart';
 import '../widgets/platform_account_menu.dart';
 import '../widgets/platform_badge.dart';
 import '../widgets/playlist_card.dart';
+import '../widgets/route_scroll_scope.dart';
 import '../widgets/song_context_menu.dart';
 import '../widgets/song_row.dart';
 
@@ -31,6 +34,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   late final TextEditingController _controller;
   final FocusNode _searchFocusNode = FocusNode();
   MusicPlatform? _platformFilter;
+  MusicPlatform? _hotPlatformTab; // null means show all platforms / active
   int _categoryFilter = 0; // 0:全部 1:单曲 2:歌单 3:艺人 4:专辑
 
   @override
@@ -75,7 +79,14 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   void _submit(String value) {
     final trimmed = value.trim();
     if (trimmed.isEmpty) return;
+    _controller.text = trimmed;
+    unawaited(ref.read(settingsProvider.notifier).addSearchHistory(trimmed));
     ref.read(navigationProvider.notifier).openSearch(trimmed);
+  }
+
+  void _clearToDiscovery() {
+    _controller.clear();
+    ref.read(navigationProvider.notifier).goToSection(AppSection.search);
   }
 
   @override
@@ -96,90 +107,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     );
 
     if (widget.query.trim().isEmpty) {
-      if (!isMobile) {
-        return Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                CupertinoIcons.search,
-                size: 48,
-                color: p.textTertiary,
-              ),
-              const SizedBox(height: 12),
-              Text(
-                '在左侧搜索框输入歌曲、歌手或歌单',
-                style: TextStyle(
-                  fontSize: 15,
-                  color: p.textSecondary,
-                ),
-              ),
-            ],
-          ),
-        );
-      }
-
-      const quickTags = ['周杰伦', '日语', '林俊杰', '纯音乐', 'City Pop', 'Lo-Fi'];
-      return ListView(
-        padding: EdgeInsets.fromLTRB(hPad, 16, hPad, bottomPad),
-        children: [
-          Row(
-            children: [
-              Text(
-                '搜索',
-                style: TextStyle(
-                  fontSize: 32,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: -0.6,
-                  color: p.textPrimary,
-                ),
-              ),
-              const SizedBox(width: 10),
-              GestureDetector(
-                onTap: () => showPlatformAccountMenu(context),
-                child: _SearchModePill(
-                  aggregationMode: ref.watch(settingsProvider).aggregationMode,
-                  platform: ref.watch(effectivePlatformProvider),
-                  compact: true,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          _MobileSearchBar(
-            controller: _controller,
-            focusNode: _searchFocusNode,
-            onSubmit: _submit,
-          ),
-          const SizedBox(height: 24),
-          Text(
-            '热门搜索',
-            style: TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w600,
-              color: p.textPrimary,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: [
-              for (final tag in quickTags)
-                ActionChip(
-                  label: Text(tag),
-                  labelStyle: TextStyle(fontSize: 13, color: p.textPrimary),
-                  backgroundColor: p.surfaceCard,
-                  side: BorderSide(color: p.divider),
-                  onPressed: () {
-                    _controller.text = tag;
-                    _submit(tag);
-                  },
-                ),
-            ],
-          ),
-        ],
-      );
+      return _buildDiscoveryView(context, p, isMobile, hPad, bottomPad);
     }
 
     final asyncResults = ref.watch(searchResultsProvider(widget.query));
@@ -211,6 +139,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         final showSongs = _categoryFilter == 0 || _categoryFilter == 1;
 
         return ListView(
+          key: RouteStorageScope.scrollKey(context, 'search_results'),
           padding: EdgeInsets.fromLTRB(
             hPad,
             isMobile ? 16 : 24,
@@ -218,20 +147,13 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             bottomPad,
           ),
           children: [
-            if (isMobile) ...[
-              _MobileSearchBar(
-                controller: _controller,
-                focusNode: _searchFocusNode,
-                onSubmit: _submit,
-                onClear: () {
-                  _controller.clear();
-                  ref
-                      .read(navigationProvider.notifier)
-                      .goToSection(AppSection.search);
-                },
-              ),
-              const SizedBox(height: 16),
-            ],
+            _SearchInputBar(
+              controller: _controller,
+              focusNode: _searchFocusNode,
+              onSubmit: _submit,
+              onClear: _clearToDiscovery,
+            ),
+            const SizedBox(height: 16),
             Row(
               children: [
                 Expanded(
@@ -240,7 +162,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: isMobile ? 24 : 28,
+                      fontSize: isMobile ? 22 : 26,
                       fontWeight: FontWeight.w700,
                       letterSpacing: -0.5,
                       color: p.textPrimary,
@@ -548,15 +470,519 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       },
     );
   }
+
+  Widget _buildDiscoveryView(
+    BuildContext context,
+    ThemePalette p,
+    bool isMobile,
+    double hPad,
+    double bottomPad,
+  ) {
+    final settings = ref.watch(settingsProvider);
+    final activePlatform = ref.watch(effectivePlatformProvider);
+    final history = settings.searchHistory;
+
+    // Categories shown in hot search tabs: active platform + all 3 official boards
+    final selectedBoardTab = settings.aggregationMode
+        ? _hotPlatformTab
+        : (_hotPlatformTab ?? activePlatform);
+
+    final visiblePlatforms = selectedBoardTab != null
+        ? <MusicPlatform>[selectedBoardTab]
+        : MusicPlatform.values;
+
+    return ListView(
+      key: RouteStorageScope.scrollKey(context, 'search_discovery'),
+      padding: EdgeInsets.fromLTRB(
+        hPad,
+        isMobile ? 16 : 24,
+        hPad,
+        bottomPad,
+      ),
+      children: [
+        Row(
+          children: [
+            Text(
+              '搜索',
+              style: TextStyle(
+                fontSize: 32,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.6,
+                color: p.textPrimary,
+              ),
+            ),
+            const SizedBox(width: 10),
+            GestureDetector(
+              onTap: () => showPlatformAccountMenu(context),
+              child: _SearchModePill(
+                aggregationMode: settings.aggregationMode,
+                platform: activePlatform,
+                compact: isMobile,
+              ),
+            ),
+            const Spacer(),
+            IconButton(
+              tooltip: '刷新官方热搜',
+              onPressed: () {
+                for (final plat in MusicPlatform.values) {
+                  ref.invalidate(platformHotSearchProvider(plat));
+                }
+              },
+              icon: Icon(
+                CupertinoIcons.refresh,
+                size: 18,
+                color: p.textSecondary,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        _SearchInputBar(
+          controller: _controller,
+          focusNode: _searchFocusNode,
+          onSubmit: _submit,
+        ),
+        if (history.isNotEmpty) ...[
+          const SizedBox(height: 22),
+          Row(
+            children: [
+              Icon(CupertinoIcons.clock_fill, size: 15, color: p.accent),
+              const SizedBox(width: 6),
+              Text(
+                '最近搜索',
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                  color: p.textPrimary,
+                ),
+              ),
+              const Spacer(),
+              TextButton.icon(
+                onPressed: () =>
+                    ref.read(settingsProvider.notifier).clearSearchHistory(),
+                icon: Icon(
+                  CupertinoIcons.trash,
+                  size: 13,
+                  color: p.textSecondary,
+                ),
+                label: Text(
+                  '清空记录',
+                  style: TextStyle(fontSize: 12.5, color: p.textSecondary),
+                ),
+                style: TextButton.styleFrom(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final kw in history)
+                _HistoryChip(
+                  keyword: kw,
+                  onTap: () => _submit(kw),
+                  onDelete: () => ref
+                      .read(settingsProvider.notifier)
+                      .removeSearchHistoryItem(kw),
+                ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 24),
+        Row(
+          children: [
+            Icon(CupertinoIcons.flame_fill, size: 17, color: p.accent),
+            const SizedBox(width: 6),
+            Text(
+              '官方热搜榜',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: p.textPrimary,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              '实时同步各平台热搜',
+              style: TextStyle(fontSize: 12, color: p.textTertiary),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              _SearchFilterChip(
+                label: '全部官方榜单',
+                selected: selectedBoardTab == null,
+                accent: p.accent,
+                p: p,
+                onTap: () => setState(() => _hotPlatformTab = null),
+              ),
+              for (final plat in MusicPlatform.values) ...[
+                const SizedBox(width: 8),
+                _SearchFilterChip(
+                  label: '${plat.code} ${plat.shortLabel}热搜',
+                  selected: selectedBoardTab == plat,
+                  accent: Color(plat.colorValue),
+                  p: p,
+                  onTap: () => setState(() => _hotPlatformTab = plat),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final multiColumn =
+                !isMobile && visiblePlatforms.length > 1 && constraints.maxWidth >= 780;
+            if (!multiColumn) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final plat in visiblePlatforms) ...[
+                    _PlatformHotBoardCard(
+                      platform: plat,
+                      onKeywordTap: _submit,
+                      compact: isMobile,
+                    ),
+                    if (plat != visiblePlatforms.last) const SizedBox(height: 16),
+                  ],
+                ],
+              );
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (var i = 0; i < visiblePlatforms.length; i++) ...[
+                  Expanded(
+                    child: _PlatformHotBoardCard(
+                      platform: visiblePlatforms[i],
+                      onKeywordTap: _submit,
+                      compact: true,
+                    ),
+                  ),
+                  if (i < visiblePlatforms.length - 1) const SizedBox(width: 14),
+                ],
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
 }
 
-class _MobileSearchBar extends StatelessWidget {
+class _HistoryChip extends StatelessWidget {
+  final String keyword;
+  final VoidCallback onTap;
+  final VoidCallback onDelete;
+
+  const _HistoryChip({
+    required this.keyword,
+    required this.onTap,
+    required this.onDelete,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return Container(
+      decoration: BoxDecoration(
+        color: p.surfaceCard,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: p.divider),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+              child: Text(
+                keyword,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: p.textPrimary,
+                ),
+              ),
+            ),
+          ),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onDelete,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(4, 6, 9, 6),
+              child: Icon(
+                CupertinoIcons.xmark,
+                size: 12,
+                color: p.textTertiary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PlatformHotBoardCard extends ConsumerWidget {
+  final MusicPlatform platform;
+  final ValueChanged<String> onKeywordTap;
+  final bool compact;
+
+  const _PlatformHotBoardCard({
+    required this.platform,
+    required this.onKeywordTap,
+    this.compact = false,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.palette;
+    final platColor = Color(platform.colorValue);
+    final hotAsync = ref.watch(platformHotSearchProvider(platform));
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: p.surfaceCard,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: p.divider),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              PlatformBadge(platform: platform),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '${platform.label}热搜',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: p.textPrimary,
+                  ),
+                ),
+              ),
+              if (hotAsync.isLoading)
+                const CupertinoActivityIndicator(radius: 8)
+              else
+                GestureDetector(
+                  onTap: () => ref.invalidate(platformHotSearchProvider(platform)),
+                  child: Icon(
+                    CupertinoIcons.refresh,
+                    size: 14,
+                    color: p.textTertiary,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Divider(color: p.divider, height: 1),
+          const SizedBox(height: 8),
+          hotAsync.when(
+            loading: () => const Padding(
+              padding: EdgeInsets.symmetric(vertical: 28),
+              child: Center(child: CupertinoActivityIndicator(radius: 10)),
+            ),
+            error: (_, _) => Padding(
+              padding: const EdgeInsets.symmetric(vertical: 20),
+              child: Center(
+                child: TextButton(
+                  onPressed: () =>
+                      ref.invalidate(platformHotSearchProvider(platform)),
+                  child: Text(
+                    '热搜加载失败，点击重试',
+                    style: TextStyle(fontSize: 12.5, color: p.accent),
+                  ),
+                ),
+              ),
+            ),
+            data: (items) {
+              if (items.isEmpty) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 20),
+                  child: Center(
+                    child: Text(
+                      '暂无官方热搜数据',
+                      style: TextStyle(fontSize: 12.5, color: p.textTertiary),
+                    ),
+                  ),
+                );
+              }
+              return _HotSearchGrid(
+                items: items,
+                platColor: platColor,
+                compact: compact,
+                onTap: onKeywordTap,
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HotSearchGrid extends StatelessWidget {
+  final List<HotSearchItem> items;
+  final Color platColor;
+  final bool compact;
+  final ValueChanged<String> onTap;
+
+  const _HotSearchGrid({
+    required this.items,
+    required this.platColor,
+    required this.compact,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final shown = items.take(compact ? 16 : 20).toList();
+
+    Widget buildRow(int index, HotSearchItem item) {
+      final isTop = index < 3;
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => onTap(item.keyword),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 4),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 24,
+                child: Text(
+                  '${index + 1}',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: isTop ? FontWeight.w800 : FontWeight.w600,
+                    color: isTop ? platColor : p.textTertiary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            item.keyword,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight:
+                                  isTop ? FontWeight.w600 : FontWeight.w400,
+                              color: p.textPrimary,
+                            ),
+                          ),
+                        ),
+                        if (item.badgeLabel.isNotEmpty) ...[
+                          const SizedBox(width: 5),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              color: platColor.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(3),
+                            ),
+                            child: Text(
+                              item.badgeLabel,
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w700,
+                                color: platColor,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    if (item.description.isNotEmpty &&
+                        item.description != '正在热搜') ...[
+                      const SizedBox(height: 1),
+                      Text(
+                        item.description,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: p.textTertiary,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (compact) {
+      return Column(
+        children: [
+          for (var i = 0; i < shown.length; i++) buildRow(i, shown[i]),
+        ],
+      );
+    }
+
+    // Two balanced columns on wide view
+    final half = (shown.length + 1) ~/ 2;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Column(
+            children: [
+              for (var i = 0; i < half; i++) buildRow(i, shown[i]),
+            ],
+          ),
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(
+            children: [
+              for (var i = half; i < shown.length; i++) buildRow(i, shown[i]),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SearchInputBar extends StatelessWidget {
   final TextEditingController controller;
   final FocusNode? focusNode;
   final ValueChanged<String> onSubmit;
   final VoidCallback? onClear;
 
-  const _MobileSearchBar({
+  const _SearchInputBar({
     required this.controller,
     this.focusNode,
     required this.onSubmit,
@@ -568,6 +994,7 @@ class _MobileSearchBar extends StatelessWidget {
     final p = context.palette;
     return Container(
       height: 44,
+      alignment: Alignment.center,
       decoration: BoxDecoration(
         color: p.surfaceCard,
         borderRadius: BorderRadius.circular(12),
@@ -577,18 +1004,32 @@ class _MobileSearchBar extends StatelessWidget {
         controller: controller,
         focusNode: focusNode,
         textInputAction: TextInputAction.search,
-        style: TextStyle(fontSize: 15, color: p.textPrimary),
+        textAlignVertical: TextAlignVertical.center,
+        style: TextStyle(fontSize: 15, height: 1.2, color: p.textPrimary),
         onSubmitted: onSubmit,
         decoration: InputDecoration(
+          isDense: true,
           hintText: '艺人、歌曲、专辑或歌单',
-          hintStyle: TextStyle(fontSize: 14, color: p.textTertiary),
-          prefixIcon: Icon(
-            CupertinoIcons.search,
-            size: 18,
-            color: p.textSecondary,
+          hintStyle: TextStyle(
+            fontSize: 14,
+            height: 1.2,
+            color: p.textTertiary,
+          ),
+          prefixIcon: Padding(
+            padding: const EdgeInsets.only(left: 12, right: 8),
+            child: Icon(
+              CupertinoIcons.search,
+              size: 18,
+              color: p.textSecondary,
+            ),
+          ),
+          prefixIconConstraints: const BoxConstraints(
+            minWidth: 38,
+            minHeight: 42,
           ),
           suffixIcon: onClear != null
               ? IconButton(
+                  tooltip: '返回搜索发现页',
                   onPressed: onClear,
                   icon: Icon(
                     CupertinoIcons.xmark_circle_fill,
@@ -597,8 +1038,16 @@ class _MobileSearchBar extends StatelessWidget {
                   ),
                 )
               : null,
+          suffixIconConstraints: const BoxConstraints(
+            minWidth: 40,
+            minHeight: 42,
+          ),
           border: InputBorder.none,
-          contentPadding: const EdgeInsets.symmetric(vertical: 11),
+          contentPadding: EdgeInsets.only(
+            right: onClear != null ? 4 : 14,
+            top: 0,
+            bottom: 0,
+          ),
         ),
       ),
     );

@@ -127,6 +127,36 @@ class MusicPlatformService {
     }
   }
 
+  Future<List<HotSearchItem>> getHotSearches(MusicPlatform platform) =>
+      switch (platform) {
+        MusicPlatform.netease => netease.getHotSearches(),
+        MusicPlatform.qq => qq.getHotSearches(),
+        MusicPlatform.kugou => kugou.getHotSearches(),
+      };
+
+  Future<CloudDriveData> getCloudSongs(MusicPlatform platform) =>
+      switch (platform) {
+        MusicPlatform.netease => netease.getCloudSongs(),
+        MusicPlatform.kugou => kugou.getCloudSongs(),
+        MusicPlatform.qq => Future.value(
+            const CloudDriveData(platform: MusicPlatform.qq),
+          ),
+      };
+
+  Future<({bool ok, String? error})> deleteCloudSongs(
+    MusicPlatform platform,
+    List<CloudSongItem> items,
+  ) =>
+      switch (platform) {
+        MusicPlatform.netease => netease.deleteCloudSongs(
+            items.map((e) => e.song.id).where((id) => id > 0).toList(),
+          ),
+        MusicPlatform.kugou => kugou.deleteCloudSongs(items),
+        MusicPlatform.qq => Future.value(
+            (ok: false, error: 'QQ 音乐微云云盘暂未开放三方接口读取'),
+          ),
+      };
+
   Future<List<SongItem>> searchSongs(
     MusicPlatform platform,
     String query, {

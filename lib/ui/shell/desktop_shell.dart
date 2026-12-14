@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:window_manager/legacy.dart';
 
+import '../../core/system/desktop_lyrics_service.dart';
 import '../../core/system/windows_tray_service.dart';
 import '../../models/music_models.dart';
 import '../../models/settings_models.dart';
@@ -30,9 +31,11 @@ import '../pages/search_page.dart';
 import '../pages/settings_page.dart';
 import '../pages/subscribed_collections_page.dart';
 import '../widgets/album_art.dart';
+import '../widgets/desktop_lyrics_customizer.dart';
 import '../widgets/platform_account_menu.dart';
 import '../widgets/platform_badge.dart';
 import '../widgets/queue_drawer.dart';
+import '../widgets/route_scroll_scope.dart';
 import '../widgets/smooth_page_switcher.dart';
 
 class DesktopShell extends ConsumerStatefulWidget {
@@ -44,6 +47,7 @@ class DesktopShell extends ConsumerStatefulWidget {
 
 class _DesktopShellState extends ConsumerState<DesktopShell>
     with WindowListener {
+  final PageStorageBucket _pageStorageBucket = PageStorageBucket();
   final TextEditingController _searchController = TextEditingController();
   bool _avatarHovered = false;
   bool _shownTrayBalloonOnce = false;
@@ -89,14 +93,20 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
         ? 'Lumen Music'
         : '${song.name} - ${song.artistNames}';
 
+    final settings = ref.read(settingsProvider);
     await WindowsTrayService.instance.updateState(
       tooltip: tooltip,
       songTitle: song?.name ?? '',
       isPlaying: player.isPlaying,
+      desktopLyricsVisible: settings.desktopLyrics.enabled,
+      desktopLyricsLocked: settings.desktopLyrics.locked,
     );
   }
 
   Future<void> _exitApplication() async {
+    try {
+      await DesktopLyricsService.instance.destroy();
+    } catch (_) {}
     try {
       await ref.read(playerProvider.notifier).disposeAudioForExit();
     } catch (_) {}
@@ -136,6 +146,16 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
         unawaited(ref.read(playerProvider.notifier).previous());
       case 'next':
         unawaited(ref.read(playerProvider.notifier).next());
+      case 'toggle_desktop_lyrics':
+        final cur = ref.read(settingsProvider).desktopLyrics.enabled;
+        unawaited(
+          ref.read(settingsProvider.notifier).setDesktopLyricsEnabled(!cur),
+        );
+      case 'toggle_lyrics_lock':
+        final curLocked = ref.read(settingsProvider).desktopLyrics.locked;
+        unawaited(
+          ref.read(settingsProvider.notifier).setDesktopLyricsLocked(!curLocked),
+        );
       case 'exit':
         unawaited(_exitApplication());
     }
@@ -194,6 +214,30 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
       playerProvider.select((s) => s.isPlaying),
       (_, __) => unawaited(_refreshTrayState()),
     );
+    ref.listen<bool>(
+      settingsProvider.select((s) => s.desktopLyrics.enabled),
+      (_, __) => unawaited(_refreshTrayState()),
+    );
+    ref.listen<bool>(
+      settingsProvider.select((s) => s.desktopLyrics.locked),
+      (_, __) => unawaited(_refreshTrayState()),
+    );
+    ref.listen<int>(
+      settingsProvider.select((s) => s.openDesktopLyricsCustomizerSeq),
+      (prev, next) {
+        if (prev != null && next != prev && mounted) {
+          unawaited(showDesktopLyricsCustomizerDialog(context));
+        }
+      },
+    );
+    ref.listen<String>(
+      navigationProvider.select((n) => n.searchQuery),
+      (_, nextQuery) {
+        if (_searchController.text != nextQuery) {
+          _searchController.text = nextQuery;
+        }
+      },
+    );
     ref.listen<CloseButtonBehavior>(
       settingsProvider.select((s) => s.closeButtonBehavior),
       (_, next) => unawaited(
@@ -220,10 +264,13 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                         child: Row(
                           children: [
                             Expanded(
-                              child: SmoothPageSwitcher(
-                                pageKey: ValueKey<String>(nav.contentKey),
-                                transition: nav.transition,
-                                child: _buildMainContent(nav),
+                              child: PageStorage(
+                                bucket: _pageStorageBucket,
+                                child: SmoothPageSwitcher(
+                                  pageKey: ValueKey<String>(nav.contentKey),
+                                  transition: nav.transition,
+                                  child: _buildMainContent(nav),
+                                ),
                               ),
                             ),
                             AnimatedSwitcher(
@@ -352,15 +399,36 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                 height: 34,
                 child: TextField(
                   controller: _searchController,
+                  textAlignVertical: TextAlignVertical.center,
+                  onTap: () {
+                    if (nav.section != AppSection.search) {
+                      ref
+                          .read(navigationProvider.notifier)
+                          .goToSection(AppSection.search);
+                    }
+                  },
                   onSubmitted: (value) {
-                    ref.read(navigationProvider.notifier).openSearch(value);
+                    final trimmed = value.trim();
+                    if (trimmed.isEmpty) {
+                      ref
+                          .read(navigationProvider.notifier)
+                          .goToSection(AppSection.search);
+                      return;
+                    }
+                    unawaited(
+                      ref
+                          .read(settingsProvider.notifier)
+                          .addSearchHistory(trimmed),
+                    );
+                    ref.read(navigationProvider.notifier).openSearch(trimmed);
                   },
                   style: TextStyle(
                     fontSize: 13,
                     color: p.textPrimary,
                   ),
                   decoration: InputDecoration(
-                    hintText: '搜索',
+                    isDense: true,
+                    hintText: '搜索 / 热搜',
                     hintStyle: TextStyle(
                       fontSize: 13,
                       color: p.textTertiary,
@@ -370,7 +438,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                       size: 15,
                       color: p.textTertiary,
                     ),
-                    contentPadding: EdgeInsets.zero,
+                    prefixIconConstraints: const BoxConstraints(
+                      minWidth: 34,
+                      minHeight: 34,
+                    ),
+                    contentPadding: const EdgeInsets.only(right: 10),
                     filled: true,
                     fillColor: p.inputBg,
                     border: OutlineInputBorder(
@@ -477,14 +549,18 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
                           .read(navigationProvider.notifier)
                           .goToSection(AppSection.localMusic),
                     ),
-                    if (activePlatform == MusicPlatform.netease)
+                    if (activePlatform == MusicPlatform.netease ||
+                        activePlatform == MusicPlatform.kugou)
                       _SidebarNavItem(
                         icon: CupertinoIcons.cloud_fill,
                         label: '我的云盘',
                         selected: nav.section == AppSection.cloudDrive,
                         onTap: () => ref
                             .read(navigationProvider.notifier)
-                            .goToSection(AppSection.cloudDrive),
+                            .goToSection(
+                              AppSection.cloudDrive,
+                              platform: activePlatform,
+                            ),
                       ),
                   ] else ...[
                     _SidebarNavItem(
@@ -685,7 +761,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
   }
 
   Widget _buildMainContent(NavigationState nav) {
-    return switch (nav.section) {
+    final page = switch (nav.section) {
       AppSection.listenNow => const ListenNowPage(),
       AppSection.browse => const BrowsePage(),
       AppSection.search => SearchPage(query: nav.searchQuery),
@@ -708,6 +784,10 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
           ? ArtistDetailPage(target: nav.selectedArtistTarget!)
           : const ListenNowPage(),
     };
+    return RouteStorageScope(
+      routeKey: 'r${nav.routeId}',
+      child: page,
+    );
   }
 }
 
@@ -728,8 +808,24 @@ class _TopTransportBar extends ConsumerWidget {
     final repeatMode = ref.watch(playerProvider.select((s) => s.repeatMode));
     final actualQualityLabel =
         ref.watch(playerProvider.select((s) => s.actualQualityLabel));
+    final desktopLyricsCfg =
+        ref.watch(settingsProvider.select((s) => s.desktopLyrics));
+    final inAppGlobalLyricBar =
+        ref.watch(settingsProvider.select((s) => s.enableInAppGlobalLyricBar));
+    final activeLyricText = ref.watch(
+      playerProvider.select((s) {
+        if (!inAppGlobalLyricBar || s.lyrics.isEmpty || s.activeLyricIndex < 0) {
+          return '';
+        }
+        return s.lyrics[s.activeLyricIndex].text;
+      }),
+    );
     final preferredQuality =
         ref.watch(playerProvider.select((s) => s.preferredQuality));
+    final audioChannelKind =
+        ref.watch(playerProvider.select((s) => s.selectedAudioDeviceKind));
+    final audioChannelLabel =
+        ref.watch(playerProvider.select((s) => s.selectedAudioDeviceLabel));
     final volume = ref.watch(playerProvider.select((s) => s.volume));
     final isMuted = ref.watch(playerProvider.select((s) => s.isMuted));
     final showLyricsOverlay =
@@ -923,15 +1019,22 @@ class _TopTransportBar extends ConsumerWidget {
                                                     loadingStatus != null &&
                                                     loadingStatus.isNotEmpty
                                                 ? loadingStatus
-                                                : '${song.artistNames} — ${song.album.name}',
+                                                : (activeLyricText.isNotEmpty
+                                                    ? '♪ $activeLyricText'
+                                                    : '${song.artistNames} — ${song.album.name}'),
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: TextStyle(
                                               fontSize: 11,
-                                              color: isBuffering &&
-                                                      loadingStatus != null
+                                              color: (isBuffering &&
+                                                          loadingStatus !=
+                                                              null) ||
+                                                      activeLyricText.isNotEmpty
                                                   ? p.accent
                                                   : p.textSecondary,
+                                              fontWeight: activeLyricText.isNotEmpty
+                                                  ? FontWeight.w500
+                                                  : FontWeight.w400,
                                             ),
                                           ),
                                         ],
@@ -1074,8 +1177,66 @@ class _TopTransportBar extends ConsumerWidget {
                 ),
               ),
               const SizedBox(width: 4),
+              _DesktopAudioChannelButton(
+                kind: audioChannelKind,
+                label: audioChannelLabel ?? audioChannelKind.shortLabel,
+              ),
+              const SizedBox(width: 4),
+              Tooltip(
+                message: desktopLyricsCfg.enabled
+                    ? '关闭桌面歌词（右键自定义样式）'
+                    : '开启桌面歌词（右键自定义样式）',
+                child: GestureDetector(
+                  onTap: () => ref
+                      .read(settingsProvider.notifier)
+                      .setDesktopLyricsEnabled(!desktopLyricsCfg.enabled),
+                  onSecondaryTap: () =>
+                      showDesktopLyricsCustomizerDialog(context),
+                  child: Container(
+                    margin: const EdgeInsets.symmetric(horizontal: 2),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 3.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: desktopLyricsCfg.enabled
+                          ? p.accent.withValues(alpha: 0.16)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(5),
+                      border: Border.all(
+                        color: desktopLyricsCfg.enabled
+                            ? p.accent.withValues(alpha: 0.5)
+                            : Colors.transparent,
+                      ),
+                    ),
+                    child: Text(
+                      '词',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: desktopLyricsCfg.enabled
+                            ? p.accent
+                            : p.textSecondary,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (desktopLyricsCfg.enabled && desktopLyricsCfg.locked)
+                IconButton(
+                  tooltip: '桌面歌词已锁定，点击解锁',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => ref
+                      .read(settingsProvider.notifier)
+                      .setDesktopLyricsLocked(false),
+                  icon: Icon(
+                    CupertinoIcons.lock_fill,
+                    size: 13,
+                    color: p.accent,
+                  ),
+                ),
               IconButton(
-                tooltip: '歌词',
+                tooltip: '全屏歌词',
                 visualDensity: VisualDensity.compact,
                 onPressed: () =>
                     ref.read(navigationProvider.notifier).toggleLyricsOverlay(),
@@ -1119,6 +1280,136 @@ class _TopTransportBar extends ConsumerWidget {
                   onTap: onClosePressed,
                 ),
               ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DesktopAudioChannelButton extends ConsumerWidget {
+  final AudioOutputKind kind;
+  final String label;
+
+  const _DesktopAudioChannelButton({
+    required this.kind,
+    required this.label,
+  });
+
+  static IconData _iconFor(AudioOutputKind kind) => switch (kind) {
+        AudioOutputKind.speaker => CupertinoIcons.speaker_2_fill,
+        AudioOutputKind.headphone => CupertinoIcons.headphones,
+        AudioOutputKind.bluetooth => Icons.bluetooth_audio_rounded,
+        AudioOutputKind.auto || AudioOutputKind.other =>
+          CupertinoIcons.speaker_2_fill,
+      };
+
+  Future<void> _openDeviceMenu(BuildContext context, WidgetRef ref) async {
+    final p = context.palette;
+    final notifier = ref.read(playerProvider.notifier);
+    final devices = await notifier.refreshAudioOutputDevices();
+    if (!context.mounted || devices.isEmpty) return;
+
+    final box = context.findRenderObject() as RenderBox?;
+    final overlay =
+        Overlay.of(context).context.findRenderObject() as RenderBox?;
+    if (box == null || overlay == null) return;
+    final topLeft = box.localToGlobal(Offset.zero, ancestor: overlay);
+    final bottomRight =
+        box.localToGlobal(box.size.bottomRight(Offset.zero), ancestor: overlay);
+
+    final selected = await showMenu<AudioOutputDevice>(
+      context: context,
+      color: p.accent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(color: Colors.white.withValues(alpha: 0.2)),
+      ),
+      position: RelativeRect.fromRect(
+        Rect.fromPoints(topLeft, bottomRight),
+        Offset.zero & overlay.size,
+      ),
+      items: [
+        for (final dev in devices)
+          PopupMenuItem<AudioOutputDevice>(
+            value: dev,
+            enabled: dev.isConnected,
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 18,
+                  child: dev.isActive
+                      ? const Icon(
+                          CupertinoIcons.checkmark_alt,
+                          size: 15,
+                          color: Colors.white,
+                        )
+                      : Icon(
+                          _iconFor(dev.kind),
+                          size: 14,
+                          color: Colors.white.withValues(alpha: 0.85),
+                        ),
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    dev.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight:
+                          dev.isActive ? FontWeight.w700 : FontWeight.w500,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+    if (selected != null && context.mounted) {
+      final msg = await notifier.setAudioOutputDevice(selected);
+      if (context.mounted && msg != null) {
+        showAppToast(context, msg);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.palette;
+    return Tooltip(
+      message: '播放渠道 ($label)',
+      child: GestureDetector(
+        onTap: () => _openDeviceMenu(context, ref),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: p.isDark
+                ? Colors.white.withValues(alpha: 0.08)
+                : Colors.black.withValues(alpha: 0.06),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                _iconFor(kind),
+                size: 13,
+                color: p.accent,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w500,
+                  color: p.textPrimary,
+                ),
+              ),
             ],
           ),
         ),
@@ -1446,11 +1737,14 @@ class _CollapsiblePlatformSidebarGroupState
                               platform: plat,
                             ),
                       ),
-                      if (plat == MusicPlatform.netease)
+                      if (plat == MusicPlatform.netease ||
+                          plat == MusicPlatform.kugou)
                         _SidebarNavItem(
                           icon: CupertinoIcons.cloud_fill,
                           label: '我的云盘',
-                          selected: nav.section == AppSection.cloudDrive,
+                          selected: nav.section == AppSection.cloudDrive &&
+                              (nav.sectionPlatform ?? MusicPlatform.netease) ==
+                                  plat,
                           onTap: () => ref
                               .read(navigationProvider.notifier)
                               .goToSection(

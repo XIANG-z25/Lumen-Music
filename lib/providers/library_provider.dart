@@ -147,12 +147,53 @@ final artistDetailProvider =
   return MusicPlatformService.instance.getArtistDetail(target);
 });
 
-final cloudDriveProvider = FutureProvider<CloudDriveData>((ref) async {
-  final neSession = ref.watch(
-    authProvider.select((a) => a.sessionFor(MusicPlatform.netease)),
+final cloudDriveByPlatformProvider =
+    FutureProvider.family<CloudDriveData, MusicPlatform>((ref, platform) async {
+  if (platform == MusicPlatform.qq) {
+    return const CloudDriveData(platform: MusicPlatform.qq);
+  }
+  final session = ref.watch(
+    authProvider.select((a) => a.sessionFor(platform)),
   );
-  if (neSession == null) return const CloudDriveData();
-  return NeteaseClient.instance.getCloudSongs();
+  if (session == null) return CloudDriveData(platform: platform);
+  return MusicPlatformService.instance.getCloudSongs(platform);
+});
+
+final cloudDriveProvider = FutureProvider<CloudDriveData>((ref) async {
+  final activePlatform = ref.watch(effectivePlatformProvider);
+  final targetPlatform = activePlatform == MusicPlatform.kugou
+      ? MusicPlatform.kugou
+      : MusicPlatform.netease;
+  return ref.watch(cloudDriveByPlatformProvider(targetPlatform).future);
+});
+
+final platformHotSearchProvider =
+    FutureProvider.family<List<HotSearchItem>, MusicPlatform>(
+        (ref, platform) async {
+  return MusicPlatformService.instance.getHotSearches(platform);
+});
+
+final hotSearchProvider =
+    FutureProvider<Map<MusicPlatform, List<HotSearchItem>>>((ref) async {
+  final settings = ref.watch(settingsProvider);
+  final activePlatform = ref.watch(effectivePlatformProvider);
+
+  final platforms = settings.aggregationMode
+      ? MusicPlatform.values
+      : <MusicPlatform>[activePlatform];
+
+  final lists = await Future.wait(
+    platforms.map(
+      (p) => ref
+          .watch(platformHotSearchProvider(p).future)
+          .catchError((_) => <HotSearchItem>[]),
+    ),
+  );
+  final out = <MusicPlatform, List<HotSearchItem>>{};
+  for (var i = 0; i < platforms.length; i++) {
+    out[platforms[i]] = lists[i];
+  }
+  return out;
 });
 
 class SearchResults {

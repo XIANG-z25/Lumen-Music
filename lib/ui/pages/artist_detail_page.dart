@@ -14,6 +14,7 @@ import '../widgets/album_art.dart';
 import '../widgets/artist_links.dart';
 import '../widgets/platform_badge.dart';
 import '../widgets/playlist_card.dart';
+import '../widgets/route_scroll_scope.dart';
 import '../widgets/song_context_menu.dart';
 import '../widgets/song_row.dart';
 
@@ -81,6 +82,7 @@ class _ArtistDetailPageState extends ConsumerState<ArtistDetailPage> {
         final metaLine = metaParts.join(' • ');
 
         return CustomScrollView(
+          key: RouteStorageScope.scrollKey(context, 'artist'),
           slivers: [
             if (navState.canGoBack)
               SliverToBoxAdapter(
