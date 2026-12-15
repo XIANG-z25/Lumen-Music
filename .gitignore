@@ -40,6 +40,7 @@ app.*.map.json
 # Android / Gradle / Signing secrets
 /android/.gradle/
 /android/.kotlin/
+/android/build/
 /android/captures/
 /android/local.properties
 /android/gradlew

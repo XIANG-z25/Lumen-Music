@@ -110,6 +110,7 @@ class DesktopLyricsConfig {
   final double windowHeight;
   final double? windowX;
   final double? windowY;
+  final int timeOffsetMs;
 
   const DesktopLyricsConfig({
     this.enabled = false,
@@ -132,6 +133,7 @@ class DesktopLyricsConfig {
     this.windowHeight = 114.0,
     this.windowX,
     this.windowY,
+    this.timeOffsetMs = 0,
   });
 
   Color get activeColor => Color(activeColorValue);
@@ -161,6 +163,7 @@ class DesktopLyricsConfig {
     double? windowX,
     double? windowY,
     bool clearPosition = false,
+    int? timeOffsetMs,
   }) {
     return DesktopLyricsConfig(
       enabled: enabled ?? this.enabled,
@@ -184,6 +187,7 @@ class DesktopLyricsConfig {
       windowHeight: (windowHeight ?? this.windowHeight).clamp(72.0, 240.0),
       windowX: clearPosition ? null : (windowX ?? this.windowX),
       windowY: clearPosition ? null : (windowY ?? this.windowY),
+      timeOffsetMs: (timeOffsetMs ?? this.timeOffsetMs).clamp(-5000, 5000),
     );
   }
 
@@ -208,6 +212,7 @@ class DesktopLyricsConfig {
         'windowHeight': windowHeight,
         if (windowX != null) 'windowX': windowX,
         if (windowY != null) 'windowY': windowY,
+        'timeOffsetMs': timeOffsetMs,
       };
 
   factory DesktopLyricsConfig.fromJson(Map<String, dynamic> json) {
@@ -242,6 +247,8 @@ class DesktopLyricsConfig {
           ((json['windowHeight'] as num?)?.toDouble() ?? 114.0).clamp(72.0, 240.0),
       windowX: (json['windowX'] as num?)?.toDouble(),
       windowY: (json['windowY'] as num?)?.toDouble(),
+      timeOffsetMs:
+          ((json['timeOffsetMs'] as num?)?.toInt() ?? 0).clamp(-5000, 5000),
     );
   }
 }

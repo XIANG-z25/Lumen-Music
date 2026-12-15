@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../models/music_models.dart';
@@ -27,31 +29,200 @@ class LyricsOverlay extends ConsumerStatefulWidget {
 
 class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
   final ScrollController _scrollController = ScrollController();
+  final Map<int, GlobalKey> _lineKeys = {};
   int _lastActiveIndex = -1;
+  Object? _lastLyricsIdentity;
+  bool _lastShowTranslation = true;
+  double _lastFontScale = 1.0;
+  DateTime _lastManualScrollAt = DateTime.fromMillisecondsSinceEpoch(0);
+  Timer? _centerRefineTimer;
   bool _showLyricsMobile = false;
 
   @override
   void dispose() {
+    _centerRefineTimer?.cancel();
     _scrollController.dispose();
     super.dispose();
   }
 
-  void _scrollToActiveLine(int activeIndex) {
-    if (activeIndex < 0 || activeIndex == _lastActiveIndex) return;
-    _lastActiveIndex = activeIndex;
+  void _resetLyricScrollTracking() {
+    _centerRefineTimer?.cancel();
+    _lastActiveIndex = -1;
+    _lineKeys.clear();
+  }
+
+  GlobalKey _keyForLine(int index) =>
+      _lineKeys.putIfAbsent(index, GlobalKey.new);
+
+  void _scrollToActiveLine(
+    int activeIndex,
+    List<LyricLine> lyrics, {
+    required bool showTranslation,
+    required double fontScale,
+    bool force = false,
+    int convergenceHopsLeft = 3,
+  }) {
+    if (activeIndex < 0 || activeIndex >= lyrics.length) return;
+    if (!force && activeIndex == _lastActiveIndex) return;
+    final now = DateTime.now();
+    if (!force &&
+        _lastActiveIndex != -1 &&
+        now.difference(_lastManualScrollAt).inMilliseconds < 2200) {
+      return;
+    }
     if (!_scrollController.hasClients) return;
 
-    const estimatedItemHeight = 76.0;
-    final targetOffset =
-        (activeIndex * estimatedItemHeight - 160).clamp(
-      0.0,
-      _scrollController.position.maxScrollExtent,
-    );
-    _scrollController.animateTo(
-      targetOffset,
-      duration: const Duration(milliseconds: 420),
-      curve: Curves.easeOutCubic,
-    );
+    final isInitialPosition = _lastActiveIndex == -1;
+    _lastActiveIndex = activeIndex;
+
+    final pos = _scrollController.position;
+    final ctx = _lineKeys[activeIndex]?.currentContext;
+    if (ctx != null) {
+      final ro = ctx.findRenderObject();
+      if (ro != null && ro.attached) {
+        final viewport = RenderAbstractViewport.maybeOf(ro);
+        if (viewport != null) {
+          final target = viewport
+              .getOffsetToReveal(ro, 0.5)
+              .offset
+              .clamp(pos.minScrollExtent, pos.maxScrollExtent);
+          if ((target - _scrollController.offset).abs() > 1.5) {
+            if (isInitialPosition) {
+              _scrollController.jumpTo(target);
+            } else {
+              _scrollController.animateTo(
+                target,
+                duration: const Duration(milliseconds: 340),
+                curve: Curves.easeOutCubic,
+              );
+            }
+          }
+          // Re-align subtly once AnimatedDefaultTextStyle finishes expanding.
+          _centerRefineTimer?.cancel();
+          if (convergenceHopsLeft > 0) {
+            _centerRefineTimer = Timer(const Duration(milliseconds: 260), () {
+              if (!mounted) return;
+              final currentIdx =
+                  ref.read(playerProvider.notifier).activeLyricIndexNotifier.value;
+              if (currentIdx == activeIndex &&
+                  DateTime.now().difference(_lastManualScrollAt).inMilliseconds >=
+                      2200) {
+                _scrollToActiveLine(
+                  activeIndex,
+                  lyrics,
+                  showTranslation: showTranslation,
+                  fontScale: fontScale,
+                  force: true,
+                  convergenceHopsLeft: 0,
+                );
+              }
+            });
+          }
+          return;
+        }
+      }
+    }
+
+    if (convergenceHopsLeft <= 0) return;
+
+    // Target widget is off-screen (not built yet by ListView.builder):
+    // measure currently mounted items if possible, otherwise estimate cumulative
+    // height, jump/scroll closer, then converge with exact getOffsetToReveal.
+    double? estTarget;
+    int? minMounted;
+    int? maxMounted;
+    double? minTopY;
+    double? maxBottomY;
+    final mountedEntries = <({int idx, double height})>[];
+    for (final entry in _lineKeys.entries) {
+      final c = entry.value.currentContext;
+      if (c == null) continue;
+      final r = c.findRenderObject();
+      if (r is! RenderBox || !r.attached || !r.hasSize) continue;
+      mountedEntries.add((idx: entry.key, height: r.size.height));
+      if (minMounted == null || entry.key < minMounted) {
+        minMounted = entry.key;
+        final vp = RenderAbstractViewport.maybeOf(r);
+        if (vp != null) {
+          minTopY = vp.getOffsetToReveal(r, 0.0).offset;
+        }
+      }
+      if (maxMounted == null || entry.key > maxMounted) {
+        maxMounted = entry.key;
+        final vp = RenderAbstractViewport.maybeOf(r);
+        if (vp != null) {
+          maxBottomY = vp.getOffsetToReveal(r, 1.0).offset;
+        }
+      }
+    }
+
+    if (mountedEntries.isNotEmpty && minMounted != null && maxMounted != null) {
+      final avgHeight = mountedEntries
+              .map((e) => e.height)
+              .reduce((a, b) => a + b) /
+          mountedEntries.length;
+      if (activeIndex > maxMounted && maxBottomY != null) {
+        final deltaItems = activeIndex - maxMounted;
+        estTarget = maxBottomY +
+            pos.viewportDimension * 0.5 +
+            (deltaItems - 0.5) * avgHeight;
+      } else if (activeIndex < minMounted && minTopY != null) {
+        final deltaItems = minMounted - activeIndex;
+        estTarget = minTopY -
+            (deltaItems - 0.5) * avgHeight -
+            pos.viewportDimension * 0.5;
+      }
+    }
+
+    if (estTarget == null) {
+      final verticalPad = math.max(100.0, (pos.viewportDimension - 64.0) * 0.5);
+      double approxY = verticalPad;
+      for (var i = 0; i < activeIndex && i < lyrics.length; i++) {
+        final line = lyrics[i];
+        final hasTrans =
+            showTranslation && (line.translation?.trim().isNotEmpty ?? false);
+        approxY += (hasTrans ? 82.0 : 56.0) * fontScale;
+      }
+      estTarget = approxY + 28.0 * fontScale - pos.viewportDimension * 0.5;
+    }
+
+    final clampedTarget = estTarget.clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    if (isInitialPosition) {
+      _scrollController.jumpTo(clampedTarget);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _scrollToActiveLine(
+          activeIndex,
+          lyrics,
+          showTranslation: showTranslation,
+          fontScale: fontScale,
+          force: true,
+          convergenceHopsLeft: convergenceHopsLeft - 1,
+        );
+      });
+    } else {
+      _scrollController
+          .animateTo(
+            clampedTarget,
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic,
+          )
+          .then((_) {
+        if (!mounted) return;
+        final currentIdx =
+            ref.read(playerProvider.notifier).activeLyricIndexNotifier.value;
+        if (currentIdx == activeIndex) {
+          _scrollToActiveLine(
+            activeIndex,
+            lyrics,
+            showTranslation: showTranslation,
+            fontScale: fontScale,
+            force: true,
+            convergenceHopsLeft: convergenceHopsLeft - 1,
+          );
+        }
+      });
+    }
   }
 
   @override
@@ -903,10 +1074,7 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
                                         ? null
                                         : (artist) => ref
                                             .read(navigationProvider.notifier)
-                                            .openArtist(
-                                              artist.id,
-                                              title: artist.name,
-                                            ),
+                                            .openArtistItem(artist),
                                   ),
                                 ],
                               ),
@@ -931,8 +1099,12 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
             children: [
               IconButton(
                 tooltip: _showLyricsMobile ? '返回封面' : '显示歌词',
-                onPressed: () =>
-                    setState(() => _showLyricsMobile = !_showLyricsMobile),
+                onPressed: () => setState(() {
+                  _showLyricsMobile = !_showLyricsMobile;
+                  if (_showLyricsMobile) {
+                    _resetLyricScrollTracking();
+                  }
+                }),
                 icon: Container(
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
@@ -987,86 +1159,94 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
         children: [
           Expanded(
             flex: 5,
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 360),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Center(
-                      child: _buildAnimatedArtwork(
-                        url: song.coverUrl,
-                        size: 330,
-                        borderRadius: 14,
-                        pausedScale: 0.93,
-                      ),
-                    ),
-                    const SizedBox(height: 28),
-                    Row(
+            child: LayoutBuilder(
+              builder: (context, leftConstraints) {
+                final artSize = math
+                    .min(330.0, leftConstraints.maxHeight * 0.44)
+                    .clamp(160.0, 330.0);
+                final compact = leftConstraints.maxHeight < 620;
+                return Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 360),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Flexible(
-                                    child: Text(
-                                      song.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 22,
-                                        fontWeight: FontWeight.w700,
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                  ),
-                                  if (!song.isLocal) ...[
-                                    const SizedBox(width: 8),
-                                    PlatformBadge(
-                                      platform: song.platform,
-                                      compact: true,
-                                      solid: true,
-                                    ),
-                                  ],
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              ArtistLinksText(
-                                artists: song.artists,
-                                fallbackText: song.artistNames,
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  color: Colors.white.withValues(alpha: 0.75),
-                                ),
-                                linkHoverStyle: const TextStyle(
-                                  decoration: TextDecoration.underline,
-                                ),
-                                onArtistTap: song.isLocal
-                                    ? null
-                                    : (artist) => ref
-                                        .read(navigationProvider.notifier)
-                                        .openArtistItem(artist),
-                              ),
-                            ],
+                        Center(
+                          child: _buildAnimatedArtwork(
+                            url: song.coverUrl,
+                            size: artSize,
+                            borderRadius: 14,
+                            pausedScale: 0.93,
                           ),
                         ),
-                        _buildLikeButton(context, p, song),
+                        SizedBox(height: compact ? 18 : 28),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          song.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 22,
+                                            fontWeight: FontWeight.w700,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                      ),
+                                      if (!song.isLocal) ...[
+                                        const SizedBox(width: 8),
+                                        PlatformBadge(
+                                          platform: song.platform,
+                                          compact: true,
+                                          solid: true,
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  ArtistLinksText(
+                                    artists: song.artists,
+                                    fallbackText: song.artistNames,
+                                    style: TextStyle(
+                                      fontSize: 16,
+                                      color: Colors.white.withValues(alpha: 0.75),
+                                    ),
+                                    linkHoverStyle: const TextStyle(
+                                      decoration: TextDecoration.underline,
+                                    ),
+                                    onArtistTap: song.isLocal
+                                        ? null
+                                        : (artist) => ref
+                                            .read(navigationProvider.notifier)
+                                            .openArtistItem(artist),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            _buildLikeButton(context, p, song),
+                          ],
+                        ),
+                        SizedBox(height: compact ? 12 : 16),
+                        _buildProgressSlider(),
+                        SizedBox(height: compact ? 12 : 16),
+                        _buildTransportRow(p),
+                        SizedBox(height: compact ? 10 : 14),
+                        Center(
+                          child: _buildQualityAndChannelPills(context),
+                        ),
                       ],
                     ),
-                    const SizedBox(height: 16),
-                    _buildProgressSlider(),
-                    const SizedBox(height: 16),
-                    _buildTransportRow(p),
-                    const SizedBox(height: 14),
-                    Center(
-                      child: _buildQualityAndChannelPills(context),
-                    ),
-                  ],
-                ),
-              ),
+                  ),
+                );
+              },
             ),
           ),
           const SizedBox(width: 48),
@@ -1121,78 +1301,123 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
             );
           }
 
-          return ValueListenableBuilder<int>(
-            valueListenable: notifier.activeLyricIndexNotifier,
-            builder: (context, activeIdx, _) {
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                _scrollToActiveLine(activeIdx);
-              });
-              return ShaderMask(
-                shaderCallback: (bounds) => const LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Colors.transparent,
-                    Colors.white,
-                    Colors.white,
-                    Colors.transparent,
-                  ],
-                  stops: [0.0, 0.12, 0.88, 1.0],
-                ).createShader(bounds),
-                blendMode: BlendMode.dstIn,
-                child: ListView.builder(
-                  controller: _scrollController,
-                  padding: const EdgeInsets.symmetric(vertical: 140),
-                  itemCount: lyrics.length,
-                  itemBuilder: (context, index) {
-                    final line = lyrics[index];
-                    final isActive = index == activeIdx;
-                    return MouseRegion(
-                      cursor: SystemMouseCursors.click,
-                      child: GestureDetector(
-                        onTap: () => ref
-                            .read(playerProvider.notifier)
-                            .seek(line.timestamp),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          child: AnimatedDefaultTextStyle(
-                            duration: const Duration(milliseconds: 240),
-                            style: TextStyle(
-                              fontSize: (isActive ? 28 : 23) * fontScale,
-                              fontWeight: FontWeight.w700,
-                              height: 1.32,
-                              color: isActive
-                                  ? Colors.white
-                                  : Colors.white.withValues(alpha: 0.34),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(line.text),
-                                if (showTranslation &&
-                                    line.translation != null &&
-                                    line.translation!.isNotEmpty) ...[
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    line.translation!,
+          if (!identical(_lastLyricsIdentity, lyrics) ||
+              _lastShowTranslation != showTranslation ||
+              (_lastFontScale - fontScale).abs() > 0.001) {
+            _lastLyricsIdentity = lyrics;
+            _lastShowTranslation = showTranslation;
+            _lastFontScale = fontScale;
+            _lastActiveIndex = -1;
+            _lineKeys.clear();
+          }
+
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              final verticalPad =
+                  math.max(100.0, (constraints.maxHeight - 64.0) * 0.5);
+              return ValueListenableBuilder<int>(
+                valueListenable: notifier.activeLyricIndexNotifier,
+                builder: (context, activeIdx, _) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    _scrollToActiveLine(
+                      activeIdx,
+                      lyrics,
+                      showTranslation: showTranslation,
+                      fontScale: fontScale,
+                    );
+                  });
+                  return NotificationListener<ScrollStartNotification>(
+                    onNotification: (notification) {
+                      if (notification.dragDetails != null) {
+                        _lastManualScrollAt = DateTime.now();
+                      }
+                      return false;
+                    },
+                    child: ShaderMask(
+                      shaderCallback: (bounds) => const LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.transparent,
+                          Colors.white,
+                          Colors.white,
+                          Colors.transparent,
+                        ],
+                        stops: [0.0, 0.12, 0.88, 1.0],
+                      ).createShader(bounds),
+                      blendMode: BlendMode.dstIn,
+                      child: ListView.builder(
+                        controller: _scrollController,
+                        padding: EdgeInsets.symmetric(vertical: verticalPad),
+                        itemCount: lyrics.length,
+                        itemBuilder: (context, index) {
+                          final line = lyrics[index];
+                          final isActive = index == activeIdx;
+                          return KeyedSubtree(
+                            key: _keyForLine(index),
+                            child: MouseRegion(
+                              cursor: SystemMouseCursors.click,
+                              child: GestureDetector(
+                                onTap: () {
+                                  _lastManualScrollAt =
+                                      DateTime.fromMillisecondsSinceEpoch(0);
+                                  _lastActiveIndex = -1;
+                                  ref
+                                      .read(playerProvider.notifier)
+                                      .seek(line.timestamp);
+                                },
+                                child: Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 12),
+                                  child: AnimatedDefaultTextStyle(
+                                    duration:
+                                        const Duration(milliseconds: 240),
                                     style: TextStyle(
                                       fontSize:
-                                          (isActive ? 17 : 15) * fontScale,
-                                      fontWeight: FontWeight.w500,
+                                          (isActive ? 28 : 23) * fontScale,
+                                      fontWeight: FontWeight.w700,
+                                      height: 1.32,
                                       color: isActive
-                                          ? Colors.white.withValues(alpha: 0.82)
-                                          : Colors.white.withValues(alpha: 0.26),
+                                          ? Colors.white
+                                          : Colors.white
+                                              .withValues(alpha: 0.34),
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(line.text),
+                                        if (showTranslation &&
+                                            line.translation != null &&
+                                            line.translation!
+                                                .isNotEmpty) ...[
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            line.translation!,
+                                            style: TextStyle(
+                                              fontSize: (isActive ? 17 : 15) *
+                                                  fontScale,
+                                              fontWeight: FontWeight.w500,
+                                              color: isActive
+                                                  ? Colors.white
+                                                      .withValues(alpha: 0.82)
+                                                  : Colors.white
+                                                      .withValues(alpha: 0.26),
+                                            ),
+                                          ),
+                                        ],
+                                      ],
                                     ),
                                   ),
-                                ],
-                              ],
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
+                          );
+                        },
                       ),
-                    );
-                  },
-                ),
+                    ),
+                  );
+                },
               );
             },
           );

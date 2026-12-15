@@ -253,24 +253,17 @@ class DesktopAndGlobalLyricsPanel extends ConsumerWidget {
     final settings = ref.watch(settingsProvider);
     final cfg = settings.desktopLyrics;
     final notifier = ref.read(settingsProvider.notifier);
-    final playerFrame = ref.watch(
-      playerProvider.select(
-        (s) => s.resolveLyricFrame(
-          twoLineMode: cfg.twoLineMode,
-          showTranslation: cfg.showTranslation,
-        ),
-      ),
-    );
-
-    final previewMain = playerFrame.mainLine.isNotEmpty
-        ? playerFrame.mainLine
-        : '光影律动，纯粹听歌 — Lumen Music';
-    final previewSub = playerFrame.subLine.isNotEmpty
-        ? playerFrame.subLine
-        : (cfg.twoLineMode ? 'Lumen Music Desktop Lyrics Preview' : '');
+    final playerNotifier = ref.read(playerProvider.notifier);
+    final playerState = ref.watch(playerProvider);
 
     void updateCfg(DesktopLyricsConfig next) =>
         notifier.updateDesktopLyricsConfig(next);
+
+    String formatOffsetLabel(int ms) {
+      if (ms == 0) return '0.0 秒（精准同步）';
+      final sec = (ms / 1000).toStringAsFixed(1);
+      return ms > 0 ? '+$sec 秒（提前）' : '$sec 秒（延后）';
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -278,15 +271,32 @@ class DesktopAndGlobalLyricsPanel extends ConsumerWidget {
         // Live visual preview
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
-          child: _DesktopLyricsPreviewCard(
-            config: cfg,
-            mainLine: previewMain,
-            subLine: previewSub,
-            progress: cfg.karaokeHighlight
-                ? (playerFrame.mainLine.isNotEmpty
-                    ? playerFrame.lineProgress
-                    : 0.62)
-                : 1.0,
+          child: ValueListenableBuilder<Duration>(
+            valueListenable: playerNotifier.positionNotifier,
+            builder: (context, livePos, _) {
+              final playerFrame = playerState.resolveLyricFrame(
+                twoLineMode: cfg.twoLineMode,
+                showTranslation: cfg.showTranslation,
+                timeOffsetMs: cfg.timeOffsetMs,
+                positionOverride: livePos,
+              );
+              final previewMain = playerFrame.mainLine.isNotEmpty
+                  ? playerFrame.mainLine
+                  : '光影律动，纯粹听歌 — Lumen Music';
+              final previewSub = playerFrame.subLine.isNotEmpty
+                  ? playerFrame.subLine
+                  : (cfg.twoLineMode ? 'Lumen Music Desktop Lyrics Preview' : '');
+              return _DesktopLyricsPreviewCard(
+                config: cfg,
+                mainLine: previewMain,
+                subLine: previewSub,
+                progress: cfg.karaokeHighlight
+                    ? (playerFrame.mainLine.isNotEmpty
+                        ? playerFrame.lineProgress
+                        : 0.62)
+                    : 1.0,
+              );
+            },
           ),
         ),
 
@@ -327,6 +337,110 @@ class DesktopAndGlobalLyricsPanel extends ConsumerWidget {
           subtitle: '随播放进度平滑填充已唱文字颜色',
           value: cfg.karaokeHighlight,
           onChanged: (v) => updateCfg(cfg.copyWith(karaokeHighlight: v)),
+        ),
+        Divider(color: p.divider, height: 1),
+
+        // Time sync calibration
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '歌词时间同步微调',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                            color: p.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '若使用蓝牙耳机延迟或个别歌曲偏移，可手动微调提前或延后',
+                          style: TextStyle(fontSize: 12, color: p.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    formatOffsetLabel(cfg.timeOffsetMs),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: p.accent,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+              SliderTheme(
+                data: SliderThemeData(
+                  trackHeight: 3,
+                  thumbShape:
+                      const RoundSliderThumbShape(enabledThumbRadius: 6.5),
+                  activeTrackColor: p.accent,
+                  inactiveTrackColor: p.divider,
+                  thumbColor: p.accent,
+                  overlayColor: p.accent.withValues(alpha: 0.16),
+                ),
+                child: Slider(
+                  value: (cfg.timeOffsetMs / 1000.0).clamp(-3.0, 3.0),
+                  min: -3.0,
+                  max: 3.0,
+                  divisions: 60,
+                  onChanged: (v) =>
+                      updateCfg(cfg.copyWith(timeOffsetMs: (v * 1000).round())),
+                ),
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final step in const [
+                    (label: '-0.5s', delta: -500),
+                    (label: '-0.1s', delta: -100),
+                    (label: '归零', delta: 0),
+                    (label: '+0.1s', delta: 100),
+                    (label: '+0.5s', delta: 500),
+                  ])
+                    OutlinedButton(
+                      onPressed: () {
+                        final nextMs = step.delta == 0
+                            ? 0
+                            : (cfg.timeOffsetMs + step.delta)
+                                .clamp(-5000, 5000);
+                        updateCfg(cfg.copyWith(timeOffsetMs: nextMs));
+                      },
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(52, 30),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        side: BorderSide(
+                          color: step.delta == 0 && cfg.timeOffsetMs == 0
+                              ? p.accent
+                              : p.divider,
+                        ),
+                      ),
+                      child: Text(
+                        step.label,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: step.delta == 0 && cfg.timeOffsetMs == 0
+                              ? p.accent
+                              : p.textPrimary,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
         ),
         Divider(color: p.divider, height: 1),
 

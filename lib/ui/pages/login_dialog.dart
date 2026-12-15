@@ -12,6 +12,7 @@ import '../../core/api/qq_music_client.dart';
 import '../../models/music_models.dart';
 import '../../providers/auth_provider.dart';
 import '../widgets/platform_badge.dart';
+import 'webview_login_dialog.dart';
 
 class LoginDialog extends ConsumerStatefulWidget {
   final MusicPlatform initialPlatform;
@@ -178,6 +179,19 @@ class _LoginDialogState extends ConsumerState<LoginDialog> {
     });
   }
 
+  Future<void> _openWebLogin() async {
+    _pollTimer?.cancel();
+    final ok = await showWebViewLoginDialog(context, platform: _platform);
+    if (!mounted) return;
+    if (ok) {
+      Navigator.of(context).pop(true);
+    } else if (_tabIndex == 0 && _qrKey == null) {
+      unawaited(_initQrLogin());
+    } else if (_tabIndex == 0 && _qrKey != null) {
+      _startPollLoop(++_qrSessionSeq);
+    }
+  }
+
   Future<void> _submitCookie() async {
     final value = _cookieController.text.trim();
     if (value.isEmpty) {
@@ -207,6 +221,7 @@ class _LoginDialogState extends ConsumerState<LoginDialog> {
     final platformAccent = Color(_platform.colorValue);
     return Dialog(
       backgroundColor: platformAccent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(18),
         side: BorderSide(color: Colors.white.withValues(alpha: 0.25)),
@@ -214,7 +229,7 @@ class _LoginDialogState extends ConsumerState<LoginDialog> {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(22),
+          padding: const EdgeInsets.all(18),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -295,29 +310,52 @@ class _LoginDialogState extends ConsumerState<LoginDialog> {
                 children: {
                   0: Padding(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 18,
+                      horizontal: 8,
                       vertical: 6,
                     ),
-                    child: Text(
-                      '扫码登录',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: _tabIndex == 0 ? platformAccent : Colors.white,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        '扫码登录',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: _tabIndex == 0 ? platformAccent : Colors.white,
+                        ),
                       ),
                     ),
                   ),
                   1: Padding(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 18,
+                      horizontal: 8,
                       vertical: 6,
                     ),
-                    child: Text(
-                      'Cookie 登录',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: _tabIndex == 1 ? platformAccent : Colors.white,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        '网页/手机',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: _tabIndex == 1 ? platformAccent : Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
+                  2: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 6,
+                    ),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        'Cookie 登录',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: _tabIndex == 2 ? platformAccent : Colors.white,
+                        ),
                       ),
                     ),
                   ),
@@ -333,6 +371,8 @@ class _LoginDialogState extends ConsumerState<LoginDialog> {
               const SizedBox(height: 18),
               if (_tabIndex == 0)
                 _buildQrTab(platformAccent)
+              else if (_tabIndex == 1)
+                _buildWebLoginTab(platformAccent)
               else
                 _buildCookieTab(platformAccent),
             ],
@@ -465,6 +505,118 @@ class _LoginDialogState extends ConsumerState<LoginDialog> {
           icon: const Icon(CupertinoIcons.refresh, size: 15),
           label: const Text('刷新二维码', style: TextStyle(fontSize: 13)),
           style: TextButton.styleFrom(foregroundColor: Colors.white),
+        ),
+        TextButton(
+          onPressed: () => setState(() => _tabIndex = 1),
+          style: TextButton.styleFrom(
+            foregroundColor: Colors.white.withValues(alpha: 0.92),
+          ),
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(CupertinoIcons.device_phone_portrait, size: 15),
+              SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  '单机不便扫码？点此用手机号 / 网页登录',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildWebLoginTab(Color accent) {
+    final description = switch (_platform) {
+      MusicPlatform.netease =>
+        '通过内置安全浏览器打开网易云官网，可使用手机号 + 短信验证码或账号密码登录并直接通过云盾滑块验证。登录完成后自动读取凭证。',
+      MusicPlatform.qq =>
+        '通过内置安全浏览器打开 QQ 音乐官网，支持 QQ 快捷授权、微信、手机号及安全滑块验证，登录完成后自动同步账号。',
+      MusicPlatform.kugou =>
+        '通过内置安全浏览器打开酷狗官网，可使用手机号 + 短信验证码或账号密码登录，登录完成后自动导入登录态。',
+    };
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.2),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(
+                    CupertinoIcons.globe,
+                    color: Colors.white,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '${_platform.label}官方网页登录',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                description,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  height: 1.45,
+                  color: Colors.white.withValues(alpha: 0.9),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        FilledButton(
+          onPressed: _openWebLogin,
+          style: FilledButton.styleFrom(
+            backgroundColor: Colors.white,
+            foregroundColor: accent,
+            padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 14),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(CupertinoIcons.arrow_up_right_square, size: 17),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  '打开 ${_platform.shortLabel} 官方登录页（支持手机号/验证码）',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ],
     );

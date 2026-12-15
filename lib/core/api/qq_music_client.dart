@@ -699,7 +699,12 @@ class QQMusicClient {
           segment.substring(idx + 1).trim();
     }
     final key = cookies['qqmusic_key'] ?? cookies['qm_keyst'] ?? '';
-    final uinRaw = (cookies['uin'] ?? cookies['qqmusic_uin'] ?? '')
+    final uinRaw = (cookies['uin'] ??
+            cookies['qqmusic_uin'] ??
+            cookies['wxuin'] ??
+            cookies['p_uin'] ??
+            cookies['musicid'] ??
+            '')
         .replaceFirst(RegExp(r'^[oO]0*'), '');
     final uid = int.tryParse(uinRaw) ?? 0;
     if (key.isEmpty || uid <= 0) {

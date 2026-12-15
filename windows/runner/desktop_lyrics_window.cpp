@@ -365,14 +365,26 @@ void DesktopLyricsWindow::UpdateLyricState(const flutter::EncodableMap* args) {
   if (!args) return;
   const std::string main_utf8 = GetStr(args, "mainLine");
   const std::string sub_utf8 = GetStr(args, "subLine");
-  main_line_ = Utf16FromUtf8Lyrics(main_utf8);
-  sub_line_ = Utf16FromUtf8Lyrics(sub_utf8);
-  if (main_line_.empty()) {
-    main_line_ = L"Lumen Music";
+  std::wstring next_main = Utf16FromUtf8Lyrics(main_utf8);
+  if (next_main.empty()) {
+    next_main = L"Lumen Music";
   }
-  is_playing_ = GetBoolVal(args, "isPlaying", is_playing_);
-  line_progress_ =
+  const std::wstring next_sub = Utf16FromUtf8Lyrics(sub_utf8);
+  const bool next_playing = GetBoolVal(args, "isPlaying", is_playing_);
+  const double next_progress =
       std::clamp(GetDoubleVal(args, "lineProgress", 1.0), 0.0, 1.0);
+
+  if (next_main == main_line_ &&
+      next_sub == sub_line_ &&
+      next_playing == is_playing_ &&
+      std::abs(next_progress - line_progress_) < 0.002) {
+    return;
+  }
+
+  main_line_ = std::move(next_main);
+  sub_line_ = next_sub;
+  is_playing_ = next_playing;
+  line_progress_ = next_progress;
 
   if (config_.enabled && hwnd_ && ::IsWindow(hwnd_)) {
     PaintLayered();

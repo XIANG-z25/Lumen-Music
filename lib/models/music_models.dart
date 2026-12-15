@@ -564,19 +564,28 @@ class PlaylistItem {
 
 class LyricLine {
   final Duration timestamp;
+  final Duration? endTimestamp;
   final String text;
   final String? translation;
 
   const LyricLine({
     required this.timestamp,
+    this.endTimestamp,
     required this.text,
     this.translation,
   });
 
   static List<LyricLine> parseLrc(String lrc, {String? tlyric}) {
     final timeRegex = RegExp(r'\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]');
-    final transMap = <int, String>{};
+    final offsetMatch = RegExp(
+      r'^\s*\[offset:([+-]?\d+)\]\s*$',
+      caseSensitive: false,
+      multiLine: true,
+    ).firstMatch(lrc);
+    // Standard LRC [offset:+ms] makes lyrics appear earlier (shift timestamps earlier).
+    final offsetMs = int.tryParse(offsetMatch?.group(1) ?? '0') ?? 0;
 
+    final transMap = <int, String>{};
     if (tlyric != null && tlyric.isNotEmpty) {
       for (final rawLine in tlyric.split('\n')) {
         final matches = timeRegex.allMatches(rawLine).toList();
@@ -584,31 +593,44 @@ class LyricLine {
         final content = rawLine.replaceAll(timeRegex, '').trim();
         if (content.isEmpty) continue;
         for (final m in matches) {
-          final ms = _parseMatchMs(m);
+          final ms = (_parseMatchMs(m) - offsetMs).clamp(0, 86400000);
           transMap[ms] = content;
         }
       }
     }
 
-    final lines = <LyricLine>[];
+    final events = <({int ms, String text})>[];
     for (final rawLine in lrc.split('\n')) {
       final matches = timeRegex.allMatches(rawLine).toList();
       if (matches.isEmpty) continue;
       final content = rawLine.replaceAll(timeRegex, '').trim();
-      if (content.isEmpty) continue;
       for (final m in matches) {
-        final ms = _parseMatchMs(m);
-        lines.add(
-          LyricLine(
-            timestamp: Duration(milliseconds: ms),
-            text: content,
-            translation: transMap[ms],
-          ),
-        );
+        final ms = (_parseMatchMs(m) - offsetMs).clamp(0, 86400000);
+        events.add((ms: ms, text: content));
       }
     }
 
-    lines.sort((a, b) => a.timestamp.compareTo(b.timestamp));
+    events.sort((a, b) => a.ms.compareTo(b.ms));
+
+    final lines = <LyricLine>[];
+    for (var i = 0; i < events.length; i++) {
+      final ev = events[i];
+      if (ev.text.isEmpty) continue;
+      Duration? endTs;
+      if (i + 1 < events.length &&
+          events[i + 1].text.isEmpty &&
+          events[i + 1].ms > ev.ms) {
+        endTs = Duration(milliseconds: events[i + 1].ms);
+      }
+      lines.add(
+        LyricLine(
+          timestamp: Duration(milliseconds: ev.ms),
+          endTimestamp: endTs,
+          text: ev.text,
+          translation: transMap[ev.ms],
+        ),
+      );
+    }
     return lines;
   }
 

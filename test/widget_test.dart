@@ -11,6 +11,7 @@ import 'package:lumen_music/core/api/netease_client.dart';
 import 'package:lumen_music/core/api/qq_music_client.dart';
 import 'package:lumen_music/core/audio/local_tag_parser.dart';
 import 'package:lumen_music/core/audio/windows_mpv_player.dart';
+import 'package:lumen_music/core/auth/web_login_helper.dart';
 import 'package:lumen_music/core/crypto/kugou_crypto.dart';
 import 'package:lumen_music/core/crypto/qq_sign.dart';
 import 'package:lumen_music/core/system/app_paths.dart';
@@ -887,7 +888,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('关于与开源'), findsOneWidget);
-    expect(find.text('Lumen Music v1.3.0'), findsOneWidget);
+    expect(find.text('Lumen Music v1.3.1'), findsOneWidget);
     expect(find.text('https://github.com/lbh66600/Lumen-Music'), findsOneWidget);
     expect(find.text('免责声明'), findsOneWidget);
     expect(
@@ -1295,6 +1296,7 @@ void main() {
       windowHeight: 130,
       windowX: 120,
       windowY: 640,
+      timeOffsetMs: -250,
     );
     final restored = DesktopLyricsConfig.fromJson(cfg.toJson());
     expect(restored.enabled, isTrue);
@@ -1307,6 +1309,7 @@ void main() {
     expect(restored.textAlign, DesktopLyricAlign.left);
     expect(restored.windowX, 120);
     expect(restored.windowY, 640);
+    expect(restored.timeOffsetMs, -250);
 
     const pState = PlayerState(
       queue: [
@@ -1320,7 +1323,7 @@ void main() {
       ],
       currentIndex: 0,
       isPlaying: true,
-      position: Duration(milliseconds: 5850),
+      position: Duration(seconds: 6),
       duration: Duration(seconds: 30),
       lyrics: [
         LyricLine(
@@ -1338,6 +1341,13 @@ void main() {
     expect(frame.mainLine, 'First line');
     expect(frame.subLine, '第一句');
     expect(frame.lineProgress, closeTo(0.5, 0.01));
+
+    final calibrated = pState.resolveLyricFrame(
+      twoLineMode: true,
+      showTranslation: true,
+      timeOffsetMs: 4200,
+    );
+    expect(calibrated.mainLine, 'Second line');
 
     final noTrans = pState.resolveLyricFrame(twoLineMode: true, showTranslation: false);
     expect(noTrans.subLine, 'Second line');
@@ -1721,4 +1731,177 @@ void main() {
     expect(find.text('播放渠道'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  test('WebLoginCredentialExtractor normalizes NetEase, QQ, and Kugou web cookies cleanly', () {
+    expect(
+      WebLoginCredentialExtractor.extractCredential(
+        MusicPlatform.netease,
+        {'MUSIC_A': 'guest_only'},
+      ),
+      isNull,
+    );
+    expect(
+      WebLoginCredentialExtractor.extractCredential(
+        MusicPlatform.netease,
+        {'MUSIC_U': 'REAL_NETEASE_SESSION_TOKEN_VALUE'},
+      ),
+      'MUSIC_U=REAL_NETEASE_SESSION_TOKEN_VALUE',
+    );
+
+    expect(
+      WebLoginCredentialExtractor.extractCredential(
+        MusicPlatform.qq,
+        {'wxuin': 'o012345678', 'qm_keyst': 'W_X_QQ_KEY_123456', 'euin': 'owv5'},
+      ),
+      'uin=12345678;qqmusic_key=W_X_QQ_KEY_123456;euin=owv5',
+    );
+
+    expect(
+      WebLoginCredentialExtractor.extractCredential(
+        MusicPlatform.kugou,
+        {'KuGoo': 'KugooID%3D987654%26t%3DKG_TOKEN_ABCDEF12%26a_id%3D1014'},
+      ),
+      'userid=987654;token=KG_TOKEN_ABCDEF12',
+    );
+    expect(
+      WebLoginCredentialExtractor.extractCredential(
+        MusicPlatform.kugou,
+        const {},
+        storage: const {'userInfo': '{"userid":24680,"token":"KG_STORAGE_TOK_99"}'},
+      ),
+      'userid=24680;token=KG_STORAGE_TOK_99',
+    );
+  });
+
+  test('LyricLine.parseLrc applies [offset] and interlude endTimestamp accurately', () {
+    const rawLrc = '''
+[offset:500]
+[00:05.50]Line A
+[00:08.50]
+[00:30.50]Line B
+''';
+    final parsed = LyricLine.parseLrc(rawLrc);
+    expect(parsed.length, 2);
+    expect(parsed[0].timestamp, const Duration(milliseconds: 5000));
+    expect(parsed[0].endTimestamp, const Duration(milliseconds: 8000));
+    expect(parsed[1].timestamp, const Duration(milliseconds: 30000));
+
+    final pState = PlayerState(
+      queue: const [
+        SongItem(
+          id: 7,
+          name: 'Gap Track',
+          artists: [ArtistItem(id: 1, name: 'S')],
+          album: AlbumItem(id: 1, name: 'A', picUrl: ''),
+          duration: Duration(seconds: 60),
+        ),
+      ],
+      currentIndex: 0,
+      isPlaying: true,
+      position: const Duration(milliseconds: 6500),
+      duration: const Duration(seconds: 60),
+      lyrics: parsed,
+    );
+    final midFrame = pState.resolveLyricFrame();
+    expect(midFrame.mainLine, 'Line A');
+    expect(midFrame.lineProgress, closeTo(0.5, 0.01));
+
+    final krcConverted = kgConvertKrcToLrc('[1000,2000]First\n[25000,2000]Second');
+    final krcParsed = LyricLine.parseLrc(krcConverted);
+    expect(krcParsed.length, 2);
+    expect(krcParsed[0].endTimestamp, const Duration(milliseconds: 3000));
+  });
+
+  testWidgets('LoginDialog shows Web/Phone tab cleanly without overflow on narrow mobile',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authProvider.overrideWith(_StubAuthNotifier.new),
+        ],
+        child: MaterialApp(
+          theme: AppleMusicTheme.light(),
+          home: const Scaffold(
+            body: LoginDialog(initialPlatform: MusicPlatform.netease),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.text('扫码登录'), findsOneWidget);
+    expect(find.text('网页/手机'), findsOneWidget);
+    expect(find.text('Cookie 登录'), findsOneWidget);
+
+    await tester.tap(find.text('网页/手机'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('官方登录页'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('LyricsOverlay centers long active lyric lines without drifting to the top',
+      (tester) async {
+    tester.view.physicalSize = const Size(960, 640);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final longLyrics = List<LyricLine>.generate(
+      40,
+      (i) => LyricLine(
+        timestamp: Duration(seconds: i * 3),
+        text: 'Line $i: A purposefully longer lyric sentence to wrap on screen',
+        translation: i.isEven ? '第 $i 行中文双语翻译文本用于验证动态高度居中' : null,
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          playerProvider.overrideWith(
+            () => _LyricTestPlayerNotifier(
+              longLyrics,
+              const Duration(seconds: 75),
+            ),
+          ),
+          authProvider.overrideWith(_StubAuthNotifier.new),
+        ],
+        child: MaterialApp(
+          theme: AppleMusicTheme.light(),
+          home: const LyricsOverlay(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final targetFinder = find.textContaining('Line 25:');
+    expect(targetFinder, findsOneWidget);
+    final centerY = tester.getCenter(targetFinder).dy;
+    // Viewport height is 640; active lyric vertical center should stay near ~320,
+    // not drifted up near y <= 140.
+    expect(centerY, greaterThan(220.0));
+    expect(centerY, lessThan(420.0));
+    expect(tester.takeException(), isNull);
+  });
+}
+
+class _LyricTestPlayerNotifier extends _StubPlayerNotifier {
+  final List<LyricLine> _testLyrics;
+  final Duration _initialPos;
+
+  _LyricTestPlayerNotifier(this._testLyrics, this._initialPos);
+
+  @override
+  PlayerState build() {
+    final idx = PlayerState.findLyricIndexAt(_testLyrics, _initialPos);
+    positionNotifier.value = _initialPos;
+    activeLyricIndexNotifier.value = idx;
+    return super.build().copyWith(
+          lyrics: _testLyrics,
+          position: _initialPos,
+        );
+  }
 }

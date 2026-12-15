@@ -83,10 +83,11 @@ class PlayerState {
     List<LyricLine> lines,
     Duration pos, {
     int hintIndex = -1,
+    int offsetMs = 0,
   }) {
     final len = lines.length;
     if (len == 0) return -1;
-    final posMs = pos.inMilliseconds + 150;
+    final posMs = max(0, pos.inMilliseconds + offsetMs);
 
     if (hintIndex >= 0 && hintIndex < len) {
       if (lines[hintIndex].timestamp.inMilliseconds <= posMs) {
@@ -121,6 +122,7 @@ class PlayerState {
   ({String mainLine, String subLine, double lineProgress}) resolveLyricFrame({
     bool twoLineMode = true,
     bool showTranslation = true,
+    int timeOffsetMs = 0,
     Duration? positionOverride,
     int? activeIndexOverride,
   }) {
@@ -143,8 +145,10 @@ class PlayerState {
       );
     }
     final effectivePos = positionOverride ?? position;
-    final idx =
-        activeIndexOverride ?? findLyricIndexAt(lyrics, effectivePos);
+    final posMs = max(0, effectivePos.inMilliseconds + timeOffsetMs);
+    final idx = (activeIndexOverride != null && timeOffsetMs == 0)
+        ? activeIndexOverride
+        : findLyricIndexAt(lyrics, Duration(milliseconds: posMs));
     if (idx < 0 || idx >= lyrics.length) {
       return (
         mainLine: song.name,
@@ -160,13 +164,13 @@ class PlayerState {
         : (showTranslation && trans.isNotEmpty ? trans : (next?.text ?? ''));
 
     final startMs = cur.timestamp.inMilliseconds;
-    final endMs = next != null
-        ? next.timestamp.inMilliseconds
-        : (duration.inMilliseconds > startMs
-            ? duration.inMilliseconds
-            : startMs + 4500);
-    final span = max(400, endMs - startMs);
-    final posMs = effectivePos.inMilliseconds + 150;
+    final rawEndMs = cur.endTimestamp?.inMilliseconds ??
+        (next != null
+            ? next.timestamp.inMilliseconds
+            : (duration.inMilliseconds > startMs
+                ? duration.inMilliseconds
+                : startMs + 4500));
+    final span = max(400, rawEndMs - startMs);
     final progress = ((posMs - startMs) / span).clamp(0.0, 1.0);
     return (
       mainLine: cur.text,
@@ -253,6 +257,8 @@ class PlayerNotifier extends Notifier<PlayerState> {
   CancelToken? _activeDownloadCancel;
   DateTime _lastAndroidSync = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastDesktopLyricsSync = DateTime.fromMillisecondsSinceEpoch(0);
+  int _lastDesktopPushedIndex = -2;
+  int _lastDesktopPushedSongId = -1;
   String? _lastSyncedSongKey;
   bool? _lastSyncedPlaying;
   int _lastSyncedLyricIdx = -2;
@@ -591,18 +597,44 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
   void _onPositionTickForLyrics() {
     final settings = ref.read(settingsProvider);
-    if (!settings.desktopLyrics.enabled) return;
+    final cfg = settings.desktopLyrics;
+    if (!cfg.enabled) return;
+    final songId = state.currentSong?.id ?? 0;
+    final effectiveIdx = cfg.timeOffsetMs == 0
+        ? activeLyricIndexNotifier.value
+        : PlayerState.findLyricIndexAt(
+            state.lyrics,
+            positionNotifier.value,
+            offsetMs: cfg.timeOffsetMs,
+          );
+    final lineChanged =
+        effectiveIdx != _lastDesktopPushedIndex ||
+        songId != _lastDesktopPushedSongId;
     final now = DateTime.now();
-    if (now.difference(_lastDesktopLyricsSync).inMilliseconds < 85) return;
+    if (!lineChanged &&
+        now.difference(_lastDesktopLyricsSync).inMilliseconds < 50) {
+      return;
+    }
     _lastDesktopLyricsSync = now;
-    _pushDesktopLyricsNow(settings.desktopLyrics);
+    _lastDesktopPushedIndex = effectiveIdx;
+    _lastDesktopPushedSongId = songId;
+    _pushDesktopLyricsNow(cfg);
   }
 
   void pushLyricsSnapshot() {
     final settings = ref.read(settingsProvider);
-    if (settings.desktopLyrics.enabled) {
+    final cfg = settings.desktopLyrics;
+    if (cfg.enabled) {
       _lastDesktopLyricsSync = DateTime.now();
-      _pushDesktopLyricsNow(settings.desktopLyrics);
+      _lastDesktopPushedSongId = state.currentSong?.id ?? 0;
+      _lastDesktopPushedIndex = cfg.timeOffsetMs == 0
+          ? activeLyricIndexNotifier.value
+          : PlayerState.findLyricIndexAt(
+              state.lyrics,
+              positionNotifier.value,
+              offsetMs: cfg.timeOffsetMs,
+            );
+      _pushDesktopLyricsNow(cfg);
     }
     if (Platform.isAndroid) {
       _syncAndroidNotification(force: true);
@@ -628,6 +660,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
     final frame = state.resolveLyricFrame(
       twoLineMode: cfg.twoLineMode,
       showTranslation: cfg.showTranslation,
+      timeOffsetMs: cfg.timeOffsetMs,
       positionOverride: positionNotifier.value,
       activeIndexOverride: activeLyricIndexNotifier.value,
     );
@@ -1174,6 +1207,11 @@ class PlayerNotifier extends Notifier<PlayerState> {
   }
 
   Future<void> seek(Duration position) async {
+    _syncProgressTrackers(position);
+    if (!Platform.isAndroid) {
+      state = state.copyWith(position: position);
+    }
+    pushLyricsSnapshot();
     if (_winMpvPlayer != null) {
       _winMpvPlayer!.seek(position);
     } else if (_winMciPlayer != null) {
@@ -1185,6 +1223,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
     if (!Platform.isAndroid) {
       state = state.copyWith(position: position);
     }
+    pushLyricsSnapshot();
     _syncAndroidNotification(force: true);
   }
 

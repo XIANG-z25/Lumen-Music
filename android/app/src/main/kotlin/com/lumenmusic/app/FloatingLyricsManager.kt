@@ -123,11 +123,21 @@ object FloatingLyricsManager {
 
     fun updateLyricState(args: Map<*, *>) {
         val m = (args["mainLine"] as? String).orEmpty()
-        mainLine = if (m.isNotEmpty()) m else "Lumen Music"
-        subLine = (args["subLine"] as? String).orEmpty()
-        isPlaying = (args["isPlaying"] as? Boolean) ?: isPlaying
-        lineProgress = ((args["lineProgress"] as? Number)?.toFloat() ?: 1.0f)
+        val nextMain = if (m.isNotEmpty()) m else "Lumen Music"
+        val nextSub = (args["subLine"] as? String).orEmpty()
+        val nextPlaying = (args["isPlaying"] as? Boolean) ?: isPlaying
+        val nextProgress = ((args["lineProgress"] as? Number)?.toFloat() ?: 1.0f)
             .coerceIn(0f, 1f)
+        if (nextMain == mainLine &&
+            nextSub == subLine &&
+            nextPlaying == isPlaying &&
+            abs(nextProgress - lineProgress) < 0.002f) {
+            return
+        }
+        mainLine = nextMain
+        subLine = nextSub
+        isPlaying = nextPlaying
+        lineProgress = nextProgress
         mainHandler.post {
             lyricsView?.invalidate()
         }

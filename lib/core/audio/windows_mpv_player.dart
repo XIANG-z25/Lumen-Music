@@ -77,6 +77,8 @@ class WindowsMpvPlayer {
   bool _isPlaying = false;
   bool _completedFired = false;
   double _volume = 0.85;
+  int _lastEmittedPosMs = -1;
+  int _lastEmittedDurMs = -1;
 
   final _playingController = StreamController<bool>.broadcast();
   final _positionController = StreamController<Duration>.broadcast();
@@ -177,6 +179,8 @@ class WindowsMpvPlayer {
 
   Future<void> playFile(String filePath) async {
     _completedFired = false;
+    _lastEmittedPosMs = -1;
+    _lastEmittedDurMs = -1;
     final escaped = filePath.replaceAll(r'\', '/').replaceAll('"', r'\"');
     final rc = _command('loadfile "$escaped" replace');
     if (rc < 0) {
@@ -193,12 +197,14 @@ class WindowsMpvPlayer {
     _setProperty('pause', 'yes');
     _isPlaying = false;
     _playingController.add(false);
+    _syncPositionOnce();
   }
 
   void resume() {
     _setProperty('pause', 'no');
     _isPlaying = true;
     _playingController.add(true);
+    _startPolling();
   }
 
   void togglePlayPause() {
@@ -213,6 +219,7 @@ class WindowsMpvPlayer {
     final seconds = position.inMilliseconds / 1000.0;
     _command('seek $seconds absolute');
     _completedFired = false;
+    _lastEmittedPosMs = position.inMilliseconds;
     _positionController.add(position);
   }
 
@@ -320,24 +327,45 @@ class WindowsMpvPlayer {
     return true;
   }
 
-  void _startPolling() {
-    _pollTimer?.cancel();
-    _pollTimer = Timer.periodic(const Duration(milliseconds: 250), (_) {
-      if (_ctx == nullptr) return;
-
-      final posStr = _getProperty('time-pos');
-      if (posStr != null) {
-        final sec = double.tryParse(posStr);
-        if (sec != null && sec >= 0) {
-          _positionController.add(Duration(milliseconds: (sec * 1000).round()));
+  void _syncPositionOnce() {
+    if (_ctx == nullptr) return;
+    final posStr = _getProperty('time-pos');
+    if (posStr != null) {
+      final sec = double.tryParse(posStr);
+      if (sec != null && sec >= 0) {
+        final posMs = (sec * 1000).round();
+        if (posMs != _lastEmittedPosMs) {
+          _lastEmittedPosMs = posMs;
+          _positionController.add(Duration(milliseconds: posMs));
         }
       }
+    }
+  }
 
-      final durStr = _getProperty('duration');
-      if (durStr != null) {
-        final sec = double.tryParse(durStr);
-        if (sec != null && sec > 0) {
-          _durationController.add(Duration(milliseconds: (sec * 1000).round()));
+  void _startPolling() {
+    _pollTimer?.cancel();
+    var tickCount = 0;
+    _pollTimer = Timer.periodic(const Duration(milliseconds: 60), (_) {
+      if (_ctx == nullptr) return;
+      if (!_isPlaying && tickCount % 4 != 0) {
+        tickCount++;
+        return;
+      }
+      tickCount++;
+
+      _syncPositionOnce();
+
+      if (_lastEmittedDurMs <= 0 || tickCount % 8 == 0) {
+        final durStr = _getProperty('duration');
+        if (durStr != null) {
+          final sec = double.tryParse(durStr);
+          if (sec != null && sec > 0) {
+            final durMs = (sec * 1000).round();
+            if (durMs != _lastEmittedDurMs) {
+              _lastEmittedDurMs = durMs;
+              _durationController.add(Duration(milliseconds: durMs));
+            }
+          }
         }
       }
 

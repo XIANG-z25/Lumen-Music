@@ -163,24 +163,51 @@ String kgDecodeKrc(String b64Content) {
   }
 }
 
+String _formatLrcTag(int ms) {
+  final safe = ms < 0 ? 0 : ms;
+  final min = (safe ~/ 60000).toString().padLeft(2, '0');
+  final sec = ((safe % 60000) ~/ 1000).toString().padLeft(2, '0');
+  final cs = ((safe % 1000) ~/ 10).toString().padLeft(2, '0');
+  return '[$min:$sec.$cs]';
+}
+
 /// Converts KRC timestamped lines `[startMs,durMs]<...>word` to standard `[mm:ss.xx]line` LRC.
 String kgConvertKrcToLrc(String krcText) {
   if (krcText.isEmpty) return '';
+  final offsetMatch = RegExp(
+    r'^\s*\[offset:([+-]?\d+)\]\s*$',
+    caseSensitive: false,
+    multiLine: true,
+  ).firstMatch(krcText);
+  final offsetMs = int.tryParse(offsetMatch?.group(1) ?? '0') ?? 0;
+
   final lineRegex = RegExp(r'^\[(\d+),(\d+)\](.*)$');
   final tagRegex = RegExp(r'<[^>]*>');
-  final out = StringBuffer();
+  final parsed = <({int startMs, int durMs, String text})>[];
   for (final rawLine in krcText.split(RegExp(r'\r?\n'))) {
     final trimmed = rawLine.trim();
     if (trimmed.isEmpty) continue;
     final match = lineRegex.firstMatch(trimmed);
     if (match == null) continue;
-    final ms = int.tryParse(match.group(1) ?? '0') ?? 0;
+    final rawMs = int.tryParse(match.group(1) ?? '0') ?? 0;
+    final durMs = int.tryParse(match.group(2) ?? '0') ?? 0;
     final cleanText = (match.group(3) ?? '').replaceAll(tagRegex, '').trim();
     if (cleanText.isEmpty) continue;
-    final min = (ms ~/ 60000).toString().padLeft(2, '0');
-    final sec = ((ms % 60000) ~/ 1000).toString().padLeft(2, '0');
-    final cs = ((ms % 1000) ~/ 10).toString().padLeft(2, '0');
-    out.writeln('[$min:$sec.$cs]$cleanText');
+    final adjustedStart = (rawMs - offsetMs).clamp(0, 86400000);
+    parsed.add((startMs: adjustedStart, durMs: durMs, text: cleanText));
+  }
+
+  final out = StringBuffer();
+  for (var i = 0; i < parsed.length; i++) {
+    final cur = parsed[i];
+    out.writeln('${_formatLrcTag(cur.startMs)}${cur.text}');
+    if (cur.durMs > 0) {
+      final lineEndMs = cur.startMs + cur.durMs;
+      final nextStart = i + 1 < parsed.length ? parsed[i + 1].startMs : null;
+      if (nextStart == null || nextStart > lineEndMs + 800) {
+        out.writeln(_formatLrcTag(lineEndMs));
+      }
+    }
   }
   return out.toString();
 }
