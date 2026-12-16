@@ -26,7 +26,8 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
   Widget build(BuildContext context) {
     final p = context.palette;
     final asyncTopLists = ref.watch(topListsProvider);
-    final settings = ref.watch(settingsProvider);
+    final aggregationMode =
+        ref.watch(settingsProvider.select((s) => s.aggregationMode));
     final activePlatform = ref.watch(effectivePlatformProvider);
 
     return asyncTopLists.when(
@@ -40,18 +41,10 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
       data: (lists) {
         final isMobile = isMobileUi(context);
         final hPad = responsiveHorizontalPadding(context);
-        final filtered = settings.aggregationMode && _platformFilter != null
+        final filtered = aggregationMode && _platformFilter != null
             ? lists.where((e) => e.platform == _platformFilter).toList()
             : lists;
-        return ListView(
-          key: RouteStorageScope.scrollKey(context, 'browse'),
-          padding: EdgeInsets.fromLTRB(
-            hPad,
-            isMobile ? 16 : 24,
-            hPad,
-            isMobile ? 136 : 48,
-          ),
-          children: [
+        final header = <Widget>[
             Row(
               children: [
                 Text(
@@ -66,7 +59,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
                 const SizedBox(width: 10),
                 GestureDetector(
                   onTap: () => showPlatformAccountMenu(context),
-                  child: settings.aggregationMode
+                  child: aggregationMode
                       ? Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 9,
@@ -97,7 +90,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
             ),
             const SizedBox(height: 8),
             Divider(color: p.divider, height: 1),
-            if (settings.aggregationMode) ...[
+            if (aggregationMode) ...[
               const SizedBox(height: 12),
               Wrap(
                 spacing: 8,
@@ -132,27 +125,30 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
               ),
             ),
             SizedBox(height: isMobile ? 12 : 16),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final cardWidth = responsiveGridCardWidth(
-                  constraints.maxWidth,
-                  desktopWidth: 176,
-                );
-                return Wrap(
-                  spacing: isMobile ? 10 : 20,
-                  runSpacing: isMobile ? 14 : 24,
-                  children: [
-                    for (final item in filtered)
-                      PlaylistCard(
-                        playlist: item,
-                        width: cardWidth,
-                        onTap: () => ref
-                            .read(navigationProvider.notifier)
-                            .openPlaylistItem(item),
-                      ),
-                  ],
-                );
-              },
+        ];
+        return CustomScrollView(
+          key: RouteStorageScope.scrollKey(context, 'browse'),
+          slivers: [
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(hPad, isMobile ? 16 : 24, hPad, 0),
+              sliver: SliverList.list(children: header),
+            ),
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(hPad, 0, hPad, isMobile ? 136 : 48),
+              sliver: SliverCardGrid(
+                itemCount: filtered.length,
+                desktopCardWidth: 176,
+                itemBuilder: (context, index, cardWidth) {
+                  final item = filtered[index];
+                  return PlaylistCard(
+                    playlist: item,
+                    width: cardWidth,
+                    onTap: () => ref
+                        .read(navigationProvider.notifier)
+                        .openPlaylistItem(item),
+                  );
+                },
+              ),
             ),
           ],
         );

@@ -455,8 +455,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         CircleAvatar(
                           radius: 19,
                           backgroundColor: p.surfaceElevated,
-                          backgroundImage:
-                              NeteaseNetworkImage(session.user.avatarUrl),
+                          backgroundImage: NeteaseNetworkImage(
+                            session.user.avatarUrl,
+                            decodePx: 120,
+                          ),
                         )
                       else
                         CircleAvatar(

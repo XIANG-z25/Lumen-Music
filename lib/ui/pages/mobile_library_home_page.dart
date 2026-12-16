@@ -25,9 +25,14 @@ class MobileLibraryHomePage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.palette;
     final auth = ref.watch(authProvider);
-    final settings = ref.watch(settingsProvider);
+    final aggregationMode =
+        ref.watch(settingsProvider.select((s) => s.aggregationMode));
     final activePlatform = ref.watch(effectivePlatformProvider);
-    final local = ref.watch(localMusicProvider);
+    final localCount = ref.watch(
+      localMusicProvider.select(
+        (s) => s.downloadedTracks.length + s.scannedTracks.length,
+      ),
+    );
     final neSession = auth.sessionFor(MusicPlatform.netease);
     final kgSession = auth.sessionFor(MusicPlatform.kugou);
     final neCloudCount = neSession != null
@@ -52,10 +57,7 @@ class MobileLibraryHomePage extends ConsumerWidget {
     };
     final hPad = responsiveHorizontalPadding(context);
 
-    final localCount =
-        local.downloadedTracks.length + local.scannedTracks.length;
-
-    if (!settings.aggregationMode) {
+    if (!aggregationMode) {
       return _buildSinglePlatformLibrary(
         context,
         ref,
@@ -408,7 +410,7 @@ class MobileAccountAvatarButton extends ConsumerWidget {
             CircleAvatar(
               radius: 17,
               backgroundColor: p.surfaceElevated,
-              backgroundImage: NeteaseNetworkImage(avatarUrl),
+              backgroundImage: NeteaseNetworkImage(avatarUrl, decodePx: 120),
             )
           else
             CircleAvatar(

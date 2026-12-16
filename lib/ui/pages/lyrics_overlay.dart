@@ -1,8 +1,8 @@
-import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,6 +16,7 @@ import '../../theme/apple_music_theme.dart';
 import '../widgets/adaptive_blur.dart';
 import '../widgets/album_art.dart';
 import '../widgets/artist_links.dart';
+import '../widgets/blurred_artwork.dart';
 import '../widgets/platform_badge.dart';
 import '../widgets/song_context_menu.dart';
 import 'login_dialog.dart';
@@ -35,18 +36,15 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
   bool _lastShowTranslation = true;
   double _lastFontScale = 1.0;
   DateTime _lastManualScrollAt = DateTime.fromMillisecondsSinceEpoch(0);
-  Timer? _centerRefineTimer;
   bool _showLyricsMobile = false;
 
   @override
   void dispose() {
-    _centerRefineTimer?.cancel();
     _scrollController.dispose();
     super.dispose();
   }
 
   void _resetLyricScrollTracking() {
-    _centerRefineTimer?.cancel();
     _lastActiveIndex = -1;
     _lineKeys.clear();
   }
@@ -97,27 +95,8 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
               );
             }
           }
-          // Re-align subtly once AnimatedDefaultTextStyle finishes expanding.
-          _centerRefineTimer?.cancel();
-          if (convergenceHopsLeft > 0) {
-            _centerRefineTimer = Timer(const Duration(milliseconds: 260), () {
-              if (!mounted) return;
-              final currentIdx =
-                  ref.read(playerProvider.notifier).activeLyricIndexNotifier.value;
-              if (currentIdx == activeIndex &&
-                  DateTime.now().difference(_lastManualScrollAt).inMilliseconds >=
-                      2200) {
-                _scrollToActiveLine(
-                  activeIndex,
-                  lyrics,
-                  showTranslation: showTranslation,
-                  fontScale: fontScale,
-                  force: true,
-                  convergenceHopsLeft: 0,
-                );
-              }
-            });
-          }
+          // Line heights do not depend on the active state, so this offset is
+          // final and needs no correction once the highlight animation ends.
           return;
         }
       }
@@ -235,49 +214,52 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          RepaintBoundary(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                if (song != null &&
-                    (song.coverUrl.trim().startsWith('http://') ||
-                        song.coverUrl.trim().startsWith('https://')))
-                  Builder(
-                    builder: (context) {
-                      final resolved = NeteaseNetworkImage.resolveArtworkUrl(
-                        song.coverUrl,
-                        targetPx: 400,
-                      );
-                      return Image(
-                        image: NeteaseNetworkImage(
-                          resolved.primary,
-                          fallbackUrl: resolved.fallback,
+          if (Platform.isAndroid || Platform.isIOS)
+            BlurredArtworkBackground(url: song?.coverUrl ?? '')
+          else
+            RepaintBoundary(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (song != null &&
+                      (song.coverUrl.trim().startsWith('http://') ||
+                          song.coverUrl.trim().startsWith('https://')))
+                    Builder(
+                      builder: (context) {
+                        final resolved = NeteaseNetworkImage.resolveArtworkUrl(
+                          song.coverUrl,
+                          targetPx: 400,
+                        );
+                        return Image(
+                          image: NeteaseNetworkImage(
+                            resolved.primary,
+                            fallbackUrl: resolved.fallback,
+                          ),
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                        );
+                      },
+                    ),
+                  AdaptiveFrostedBlur(
+                    sigma: 80,
+                    androidMaxSigma: 36,
+                    fallbackColor: Colors.black.withValues(alpha: 0.84),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Colors.black.withValues(alpha: 0.55),
+                            Colors.black.withValues(alpha: 0.78),
+                          ],
                         ),
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                      );
-                    },
-                  ),
-                AdaptiveFrostedBlur(
-                  sigma: 80,
-                  androidMaxSigma: 36,
-                  fallbackColor: Colors.black.withValues(alpha: 0.84),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          Colors.black.withValues(alpha: 0.55),
-                          Colors.black.withValues(alpha: 0.78),
-                        ],
                       ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
           SafeArea(
             child: Column(
               children: [
@@ -415,74 +397,8 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
     );
   }
 
-  Widget _buildProgressSlider() {
-    return RepaintBoundary(
-      child: Consumer(
-        builder: (context, ref, _) {
-          final duration =
-              ref.watch(playerProvider.select((s) => s.duration));
-          final notifier = ref.read(playerProvider.notifier);
-          return ValueListenableBuilder<Duration>(
-            valueListenable: notifier.positionNotifier,
-            builder: (context, livePos, _) {
-              final position = Platform.isAndroid || livePos > Duration.zero
-                  ? livePos
-                  : ref.watch(playerProvider.select((s) => s.position));
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SliderTheme(
-                    data: SliderThemeData(
-                      trackHeight: 4,
-                      thumbShape:
-                          const RoundSliderThumbShape(enabledThumbRadius: 6),
-                      overlayShape: SliderComponentShape.noOverlay,
-                      activeTrackColor: Colors.white,
-                      inactiveTrackColor: Colors.white.withValues(alpha: 0.22),
-                      thumbColor: Colors.white,
-                    ),
-                    child: Slider(
-                      value: duration.inMilliseconds > 0
-                          ? (position.inMilliseconds / duration.inMilliseconds)
-                              .clamp(0.0, 1.0)
-                          : 0.0,
-                      onChanged: (v) {
-                        final target = Duration(
-                          milliseconds:
-                              (v * duration.inMilliseconds).round(),
-                        );
-                        ref.read(playerProvider.notifier).seek(target);
-                      },
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        formatDuration(position),
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: Colors.white60,
-                        ),
-                      ),
-                      Text(
-                        formatDuration(duration),
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: Colors.white60,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              );
-            },
-          );
-        },
-      ),
-    );
-  }
+  Widget _buildProgressSlider() =>
+      const RepaintBoundary(child: _ProgressSlider());
 
   Widget _buildTransportRow(
     ThemePalette p, {
@@ -899,6 +815,7 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
             size: size,
             borderRadius: borderRadius,
             withShadow: true,
+            gapless: true,
           ),
         );
       },
@@ -1047,6 +964,7 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
                               url: song.coverUrl,
                               size: isCompactWindow ? 38 : 46,
                               borderRadius: 8,
+                              gapless: true,
                             ),
                             const SizedBox(width: 12),
                             Expanded(
@@ -1317,8 +1235,11 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
                   math.max(100.0, (constraints.maxHeight - 64.0) * 0.5);
               return ValueListenableBuilder<int>(
                 valueListenable: notifier.activeLyricIndexNotifier,
-                builder: (context, activeIdx, _) {
+                // A new line only scrolls the list and restyles two tiles; the
+                // list itself is passed through without rebuilding.
+                builder: (context, activeIdx, list) {
                   WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (!mounted) return;
                     _scrollToActiveLine(
                       activeIdx,
                       lyrics,
@@ -1326,103 +1247,249 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
                       fontScale: fontScale,
                     );
                   });
-                  return NotificationListener<ScrollStartNotification>(
-                    onNotification: (notification) {
-                      if (notification.dragDetails != null) {
-                        _lastManualScrollAt = DateTime.now();
-                      }
-                      return false;
-                    },
-                    child: ShaderMask(
-                      shaderCallback: (bounds) => const LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          Colors.transparent,
-                          Colors.white,
-                          Colors.white,
-                          Colors.transparent,
-                        ],
-                        stops: [0.0, 0.12, 0.88, 1.0],
-                      ).createShader(bounds),
-                      blendMode: BlendMode.dstIn,
-                      child: ListView.builder(
-                        controller: _scrollController,
-                        padding: EdgeInsets.symmetric(vertical: verticalPad),
-                        itemCount: lyrics.length,
-                        itemBuilder: (context, index) {
-                          final line = lyrics[index];
-                          final isActive = index == activeIdx;
-                          return KeyedSubtree(
-                            key: _keyForLine(index),
-                            child: MouseRegion(
-                              cursor: SystemMouseCursors.click,
-                              child: GestureDetector(
-                                onTap: () {
-                                  _lastManualScrollAt =
-                                      DateTime.fromMillisecondsSinceEpoch(0);
-                                  _lastActiveIndex = -1;
-                                  ref
-                                      .read(playerProvider.notifier)
-                                      .seek(line.timestamp);
-                                },
-                                child: Padding(
-                                  padding:
-                                      const EdgeInsets.symmetric(vertical: 12),
-                                  child: AnimatedDefaultTextStyle(
-                                    duration:
-                                        const Duration(milliseconds: 240),
-                                    style: TextStyle(
-                                      fontSize:
-                                          (isActive ? 28 : 23) * fontScale,
-                                      fontWeight: FontWeight.w700,
-                                      height: 1.32,
-                                      color: isActive
-                                          ? Colors.white
-                                          : Colors.white
-                                              .withValues(alpha: 0.34),
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(line.text),
-                                        if (showTranslation &&
-                                            line.translation != null &&
-                                            line.translation!
-                                                .isNotEmpty) ...[
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            line.translation!,
-                                            style: TextStyle(
-                                              fontSize: (isActive ? 17 : 15) *
-                                                  fontScale,
-                                              fontWeight: FontWeight.w500,
-                                              color: isActive
-                                                  ? Colors.white
-                                                      .withValues(alpha: 0.82)
-                                                  : Colors.white
-                                                      .withValues(alpha: 0.26),
-                                            ),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          );
-                        },
+                  return list!;
+                },
+                child: NotificationListener<ScrollStartNotification>(
+                  onNotification: (notification) {
+                    if (notification.dragDetails != null) {
+                      _lastManualScrollAt = DateTime.now();
+                    }
+                    return false;
+                  },
+                  child: ShaderMask(
+                    shaderCallback: (bounds) => const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.transparent,
+                        Colors.white,
+                        Colors.white,
+                        Colors.transparent,
+                      ],
+                      stops: [0.0, 0.12, 0.88, 1.0],
+                    ).createShader(bounds),
+                    blendMode: BlendMode.dstIn,
+                    child: ListView.builder(
+                      controller: _scrollController,
+                      padding: EdgeInsets.symmetric(vertical: verticalPad),
+                      itemCount: lyrics.length,
+                      addAutomaticKeepAlives: false,
+                      itemBuilder: (context, index) => KeyedSubtree(
+                        key: _keyForLine(index),
+                        child: _LyricLineTile(
+                          line: lyrics[index],
+                          index: index,
+                          activeIndex: notifier.activeLyricIndexNotifier,
+                          fontScale: fontScale,
+                          showTranslation: showTranslation,
+                          onTap: () {
+                            _lastManualScrollAt =
+                                DateTime.fromMillisecondsSinceEpoch(0);
+                            _lastActiveIndex = -1;
+                            ref
+                                .read(playerProvider.notifier)
+                                .seek(lyrics[index].timestamp);
+                          },
+                        ),
                       ),
                     ),
-                  );
-                },
+                  ),
+                ),
               );
             },
           );
         },
       ),
+    );
+  }
+}
+
+/// One lyric line. Listens to the active index itself, so a line change
+/// rebuilds only the line that was highlighted and the one that becomes so.
+class _LyricLineTile extends StatefulWidget {
+  final LyricLine line;
+  final int index;
+  final ValueListenable<int> activeIndex;
+  final double fontScale;
+  final bool showTranslation;
+  final VoidCallback onTap;
+
+  const _LyricLineTile({
+    required this.line,
+    required this.index,
+    required this.activeIndex,
+    required this.fontScale,
+    required this.showTranslation,
+    required this.onTap,
+  });
+
+  @override
+  State<_LyricLineTile> createState() => _LyricLineTileState();
+}
+
+class _LyricLineTileState extends State<_LyricLineTile> {
+  static const Duration _duration = Duration(milliseconds: 240);
+  static const double _activeScale = 1.14;
+
+  late bool _isActive = widget.activeIndex.value == widget.index;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.activeIndex.addListener(_onActiveIndexChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _LyricLineTile old) {
+    super.didUpdateWidget(old);
+    if (old.activeIndex != widget.activeIndex) {
+      old.activeIndex.removeListener(_onActiveIndexChanged);
+      widget.activeIndex.addListener(_onActiveIndexChanged);
+    }
+    _isActive = widget.activeIndex.value == widget.index;
+  }
+
+  @override
+  void dispose() {
+    widget.activeIndex.removeListener(_onActiveIndexChanged);
+    super.dispose();
+  }
+
+  void _onActiveIndexChanged() {
+    final active = widget.activeIndex.value == widget.index;
+    if (active != _isActive) setState(() => _isActive = active);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final translation = widget.line.translation ?? '';
+    // The font size stays constant and the highlight is a paint-time scale:
+    // animating the size would re-wrap the text and shift every line below on
+    // each frame. Text is laid out narrower so the scaled line still fits.
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: AnimatedScale(
+            scale: _isActive ? _activeScale : 1.0,
+            alignment: Alignment.centerLeft,
+            duration: _duration,
+            curve: Curves.easeOutCubic,
+            child: FractionallySizedBox(
+              widthFactor: 1 / _activeScale,
+              alignment: Alignment.centerLeft,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  AnimatedDefaultTextStyle(
+                    duration: _duration,
+                    style: TextStyle(
+                      fontSize: 24 * widget.fontScale,
+                      fontWeight: FontWeight.w700,
+                      height: 1.32,
+                      color: _isActive ? Colors.white : const Color(0x57FFFFFF),
+                    ),
+                    child: Text(widget.line.text),
+                  ),
+                  if (widget.showTranslation && translation.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    AnimatedDefaultTextStyle(
+                      duration: _duration,
+                      style: TextStyle(
+                        fontSize: 15 * widget.fontScale,
+                        fontWeight: FontWeight.w500,
+                        height: 1.32,
+                        color: _isActive
+                            ? const Color(0xD1FFFFFF)
+                            : const Color(0x42FFFFFF),
+                      ),
+                      child: Text(translation),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ProgressSlider extends ConsumerStatefulWidget {
+  const _ProgressSlider();
+
+  @override
+  ConsumerState<_ProgressSlider> createState() => _ProgressSliderState();
+}
+
+class _ProgressSliderState extends ConsumerState<_ProgressSlider> {
+  /// Thumb position while dragging. Seeking only on release keeps the decoder
+  /// from restarting (and re-requesting the stream) for every pixel moved.
+  double? _dragValue;
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = ref.watch(playerProvider.select((s) => s.duration));
+    final notifier = ref.read(playerProvider.notifier);
+    final totalMs = duration.inMilliseconds;
+    Duration atFraction(double v) =>
+        Duration(milliseconds: (v * totalMs).round());
+
+    return ValueListenableBuilder<Duration>(
+      valueListenable: notifier.positionNotifier,
+      builder: (context, livePos, _) {
+        final playback = Platform.isAndroid || livePos > Duration.zero
+            ? livePos
+            : ref.read(playerProvider).position;
+        final value = _dragValue ??
+            (totalMs > 0
+                ? (playback.inMilliseconds / totalMs).clamp(0.0, 1.0)
+                : 0.0);
+        final shown = _dragValue == null ? playback : atFraction(value);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SliderTheme(
+              data: SliderThemeData(
+                trackHeight: 4,
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                overlayShape: SliderComponentShape.noOverlay,
+                activeTrackColor: Colors.white,
+                inactiveTrackColor: Colors.white.withValues(alpha: 0.22),
+                thumbColor: Colors.white,
+              ),
+              child: Slider(
+                value: value,
+                onChangeStart: (v) => setState(() => _dragValue = v),
+                onChanged: (v) => setState(() => _dragValue = v),
+                onChangeEnd: (v) {
+                  setState(() => _dragValue = null);
+                  notifier.seek(atFraction(v));
+                },
+              ),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                for (final time in [shown, duration])
+                  Text(
+                    formatDuration(time),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Colors.white60,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        );
+      },
     );
   }
 }

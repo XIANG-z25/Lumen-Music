@@ -20,15 +20,24 @@ class ListenNowData {
 
 /// Resolves which platform powers single-platform mode when `aggregationMode == false`.
 final effectivePlatformProvider = Provider<MusicPlatform>((ref) {
-  final settings = ref.watch(settingsProvider);
-  final auth = ref.watch(authProvider);
-  if (auth.isPlatformLoggedIn(settings.activePlatform)) {
-    return settings.activePlatform;
-  }
-  if (auth.loggedInPlatforms.isNotEmpty) {
-    return auth.loggedInPlatforms.first;
-  }
-  return settings.activePlatform;
+  final preferred = ref.watch(settingsProvider.select((s) => s.activePlatform));
+  final loggedIn = ref.watch(loggedInPlatformsProvider);
+  if (loggedIn.contains(preferred) || loggedIn.isEmpty) return preferred;
+  return loggedIn.first;
+});
+
+/// Logged-in platforms, notifying only when the actual set changes.
+///
+/// [authProvider] also changes on every like, playlist sync and loading flag;
+/// anything that triggers network requests must depend on this instead.
+final loggedInPlatformsProvider = Provider<List<MusicPlatform>>((ref) {
+  final codes = ref.watch(
+    authProvider.select(
+      (a) => a.loggedInPlatforms.map((p) => p.code).join(','),
+    ),
+  );
+  if (codes.isEmpty) return const [];
+  return [for (final code in codes.split(',')) MusicPlatform.fromCode(code)];
 });
 
 List<T> _interleaveLists<T>(List<List<T>> lists) {
@@ -46,16 +55,26 @@ List<T> _interleaveLists<T>(List<List<T>> lists) {
 }
 
 final listenNowProvider = FutureProvider<ListenNowData>((ref) async {
-  final settings = ref.watch(settingsProvider);
-  final auth = ref.watch(authProvider);
+  final aggregationMode =
+      ref.watch(settingsProvider.select((s) => s.aggregationMode));
+  // Re-fetch when an account is switched, not on every like or playlist sync.
+  ref.watch(
+    authProvider.select(
+      (a) => [
+        for (final p in a.loggedInPlatforms)
+          '${p.code}${a.profileFor(p)?.userId}',
+      ].join(','),
+    ),
+  );
+  final loggedIn = ref.watch(loggedInPlatformsProvider);
   final activePlatform = ref.watch(effectivePlatformProvider);
   final service = MusicPlatformService.instance;
 
-  if (!settings.aggregationMode) {
+  if (!aggregationMode) {
     final playlistsFuture = service
         .getRecommendPlaylists(activePlatform, limit: 12)
         .catchError((_) => <PlaylistItem>[]);
-    final dailyFuture = auth.isPlatformLoggedIn(activePlatform)
+    final dailyFuture = loggedIn.contains(activePlatform)
         ? service.getDailySongs(activePlatform).catchError((_) => <SongItem>[])
         : Future.value(<SongItem>[]);
     final newSongsFuture = activePlatform == MusicPlatform.netease
@@ -85,9 +104,8 @@ final listenNowProvider = FutureProvider<ListenNowData>((ref) async {
       )
       .toList();
 
-  final dailySources = auth.loggedInPlatforms.isNotEmpty
-      ? auth.loggedInPlatforms
-      : MusicPlatform.values;
+  final dailySources =
+      loggedIn.isNotEmpty ? loggedIn : MusicPlatform.values;
   final dailyFutures = dailySources
       .map(
         (p) => service
@@ -99,8 +117,8 @@ final listenNowProvider = FutureProvider<ListenNowData>((ref) async {
 
   final allPlaylists = await Future.wait(recFutures);
   final allDaily = await Future.wait(dailyFutures);
-  final newSongs = auth.isPlatformLoggedIn(MusicPlatform.netease) ||
-          auth.loggedInPlatforms.isEmpty
+  final newSongs = loggedIn.contains(MusicPlatform.netease) ||
+          loggedIn.isEmpty
       ? await NeteaseClient.instance
           .getPersonalizedNewSongs(limit: 12)
           .catchError((_) => <SongItem>[])
@@ -114,11 +132,12 @@ final listenNowProvider = FutureProvider<ListenNowData>((ref) async {
 });
 
 final topListsProvider = FutureProvider<List<PlaylistItem>>((ref) async {
-  final settings = ref.watch(settingsProvider);
+  final aggregationMode =
+      ref.watch(settingsProvider.select((s) => s.aggregationMode));
   final activePlatform = ref.watch(effectivePlatformProvider);
   final service = MusicPlatformService.instance;
 
-  if (!settings.aggregationMode) {
+  if (!aggregationMode) {
     return service.getTopLists(activePlatform);
   }
 
@@ -175,10 +194,11 @@ final platformHotSearchProvider =
 
 final hotSearchProvider =
     FutureProvider<Map<MusicPlatform, List<HotSearchItem>>>((ref) async {
-  final settings = ref.watch(settingsProvider);
+  final aggregationMode =
+      ref.watch(settingsProvider.select((s) => s.aggregationMode));
   final activePlatform = ref.watch(effectivePlatformProvider);
 
-  final platforms = settings.aggregationMode
+  final platforms = aggregationMode
       ? MusicPlatform.values
       : <MusicPlatform>[activePlatform];
 
@@ -239,11 +259,12 @@ final searchResultsProvider =
   final trimmed = query.trim();
   if (trimmed.isEmpty) return const SearchResults();
 
-  final settings = ref.watch(settingsProvider);
+  final aggregationMode =
+      ref.watch(settingsProvider.select((s) => s.aggregationMode));
   final activePlatform = ref.watch(effectivePlatformProvider);
   final service = MusicPlatformService.instance;
 
-  final platformsToSearch = settings.aggregationMode
+  final platformsToSearch = aggregationMode
       ? MusicPlatform.values
       : <MusicPlatform>[activePlatform];
 

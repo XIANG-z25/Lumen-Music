@@ -78,15 +78,24 @@ class LocalMusicState {
     this.isScanning = false,
   });
 
+  static final Expando<Set<String>> _downloadedKeysCache = Expando();
+
+  /// Keys of all downloaded songs. Cached per list instance, so the same set is
+  /// returned until a download is added or removed and lookups stay O(1).
+  Set<String> get downloadedKeys =>
+      _downloadedKeysCache[downloadedTracks] ??= {
+        for (final d in downloadedTracks) d.song.uniqueKey,
+      };
+
   bool isDownloaded(int songId, {String? uniqueKey}) {
     if (uniqueKey != null && uniqueKey.isNotEmpty) {
-      return downloadedTracks.any((d) => d.song.uniqueKey == uniqueKey);
+      return downloadedKeys.contains(uniqueKey);
     }
     return downloadedTracks.any((d) => d.song.id == songId);
   }
 
   bool isSongDownloaded(SongItem song) =>
-      downloadedTracks.any((d) => d.song.uniqueKey == song.uniqueKey);
+      downloadedKeys.contains(song.uniqueKey);
 
   List<SongItem> get allPlayableLocalSongs => [
         ...downloadedTracks.map((d) => d.song),
@@ -522,4 +531,10 @@ class LocalMusicNotifier extends Notifier<LocalMusicState> {
 final localMusicProvider =
     NotifierProvider<LocalMusicNotifier, LocalMusicState>(
   LocalMusicNotifier.new,
+);
+
+/// Downloaded song keys for list badges. Unlike [localMusicProvider] this does
+/// not notify for every percent of download progress.
+final downloadedSongKeysProvider = Provider<Set<String>>(
+  (ref) => ref.watch(localMusicProvider.select((s) => s.downloadedKeys)),
 );

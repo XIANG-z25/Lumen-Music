@@ -9,11 +9,17 @@ import '../../providers/settings_provider.dart';
 /// Frosted backdrop that keeps full GPU blur on Desktop and automatically
 /// degrades to tinted translucency on Android when system battery saver /
 /// `disableAnimations` is active or when the user enables Low-Power Blur.
+///
+/// Set [persistent] for chrome that stays on top of scrolling content (mini
+/// player, tab bar). A live blur there has to be recomputed on every scrolled
+/// frame, which alone can exceed the 8.3 ms budget of a 120 Hz panel, so on
+/// Android those surfaces always use the (nearly opaque) tint instead.
 class AdaptiveFrostedBlur extends ConsumerWidget {
   final double sigma;
   final Color fallbackColor;
   final Widget child;
   final double androidMaxSigma;
+  final bool persistent;
 
   const AdaptiveFrostedBlur({
     super.key,
@@ -21,6 +27,7 @@ class AdaptiveFrostedBlur extends ConsumerWidget {
     required this.fallbackColor,
     required this.child,
     this.androidMaxSigma = 24,
+    this.persistent = false,
   });
 
   @override
@@ -34,7 +41,11 @@ class AdaptiveFrostedBlur extends ConsumerWidget {
       );
     }
 
-    final reduceMotion = MediaQuery.of(context).disableAnimations;
+    if (persistent) {
+      return ColoredBox(color: fallbackColor, child: child);
+    }
+
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final userLowPower = ref.watch(
       settingsProvider.select((s) => s.androidLowPowerBlur),
     );

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
@@ -5,6 +7,65 @@ import '../../models/music_models.dart';
 import '../../theme/apple_music_theme.dart';
 import 'album_art.dart';
 import 'platform_badge.dart';
+
+/// Cover grid that only builds the rows near the viewport.
+///
+/// Cards keep their natural height (titles wrap to one or two lines), matching
+/// the `Wrap` layout these pages used before.
+class SliverCardGrid extends StatelessWidget {
+  final int itemCount;
+  final double desktopCardWidth;
+  final Widget Function(BuildContext context, int index, double cardWidth)
+      itemBuilder;
+
+  const SliverCardGrid({
+    super.key,
+    required this.itemCount,
+    required this.itemBuilder,
+    this.desktopCardWidth = 178,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isMobile = isMobileUi(context);
+    final spacing = isMobile ? 10.0 : 20.0;
+    final runSpacing = isMobile ? 14.0 : 24.0;
+    return SliverLayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.crossAxisExtent;
+        final cardWidth =
+            responsiveGridCardWidth(width, desktopWidth: desktopCardWidth);
+        final columns = math.max(
+          1,
+          ((width + spacing + 0.01) / (cardWidth + spacing)).floor(),
+        );
+        final rowCount = (itemCount + columns - 1) ~/ columns;
+        return SliverList.builder(
+          itemCount: rowCount,
+          addAutomaticKeepAlives: false,
+          itemBuilder: (context, row) {
+            final start = row * columns;
+            final end = math.min(start + columns, itemCount);
+            return Padding(
+              padding: EdgeInsets.only(
+                bottom: row == rowCount - 1 ? 0 : runSpacing,
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (var i = start; i < end; i++) ...[
+                    if (i > start) SizedBox(width: spacing),
+                    itemBuilder(context, i, cardWidth),
+                  ],
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+}
 
 class MediaCoverCard extends StatefulWidget {
   final String title;

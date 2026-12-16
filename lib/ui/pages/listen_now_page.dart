@@ -27,9 +27,10 @@ class ListenNowPage extends ConsumerWidget {
     final p = context.palette;
     final asyncData = ref.watch(listenNowProvider);
     final auth = ref.watch(authProvider);
-    final settings = ref.watch(settingsProvider);
+    final aggregationMode =
+        ref.watch(settingsProvider.select((s) => s.aggregationMode));
     final activePlatform = ref.watch(effectivePlatformProvider);
-    final needsLogin = settings.aggregationMode
+    final needsLogin = aggregationMode
         ? !auth.isLoggedIn
         : !auth.isPlatformLoggedIn(activePlatform);
 
@@ -65,6 +66,20 @@ class ListenNowPage extends ConsumerWidget {
         final shelfPad = EdgeInsets.symmetric(horizontal: isMobile ? hPad : 0);
         final textScale =
             MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.4);
+        final singleColumn =
+            MediaQuery.sizeOf(context).width - hPad * 2 <= 500;
+        Widget newSongTile(int i) => _CompactSongTile(
+              song: data.newSongs[i],
+              onTap: () => ref
+                  .read(playerProvider.notifier)
+                  .playQueue(data.newSongs, initialIndex: i),
+              onSecondaryTapUp: (details) => showSongContextMenu(
+                context: context,
+                ref: ref,
+                globalPosition: details.globalPosition,
+                song: data.newSongs[i],
+              ),
+            );
         return ListView(
           key: RouteStorageScope.scrollKey(context, 'listen_now'),
           padding: EdgeInsets.fromLTRB(
@@ -94,7 +109,7 @@ class ListenNowPage extends ConsumerWidget {
                       const SizedBox(width: 10),
                       GestureDetector(
                         onTap: () => showPlatformAccountMenu(context),
-                        child: settings.aggregationMode
+                        child: aggregationMode
                             ? Container(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 9,
@@ -135,7 +150,7 @@ class ListenNowPage extends ConsumerWidget {
                             color: p.accent,
                           ),
                           label: Text(
-                            settings.aggregationMode
+                            aggregationMode
                                 ? '登录账号同步歌单'
                                 : '登录${activePlatform.label}账号',
                             style: TextStyle(
@@ -249,7 +264,26 @@ class ListenNowPage extends ConsumerWidget {
                 );
               },
             ),
-            if (data.newSongs.isNotEmpty) ...[
+            if (data.newSongs.isNotEmpty && singleColumn) ...[
+              const SizedBox(height: 22),
+              Padding(
+                padding: sectionPad,
+                child: const _SectionHeader(title: '最新单曲'),
+              ),
+              const SizedBox(height: 14),
+              // Separate children so the list inflates them one at a time
+              // instead of the whole section in a single frame.
+              for (var i = 0; i < data.newSongs.length; i++)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    isMobile ? hPad : 0,
+                    0,
+                    isMobile ? hPad : 0,
+                    10,
+                  ),
+                  child: newSongTile(i),
+                ),
+            ] else if (data.newSongs.isNotEmpty) ...[
               SizedBox(height: isMobile ? 22 : 28),
               Padding(
                 padding: sectionPad,
@@ -272,22 +306,7 @@ class ListenNowPage extends ConsumerWidget {
                           runSpacing: 10,
                           children: [
                             for (var i = 0; i < data.newSongs.length; i++)
-                              SizedBox(
-                                width: itemWidth,
-                                child: _CompactSongTile(
-                                  song: data.newSongs[i],
-                                  onTap: () => ref
-                                      .read(playerProvider.notifier)
-                                      .playQueue(data.newSongs, initialIndex: i),
-                                  onSecondaryTapUp: (details) =>
-                                      showSongContextMenu(
-                                    context: context,
-                                    ref: ref,
-                                    globalPosition: details.globalPosition,
-                                    song: data.newSongs[i],
-                                  ),
-                                ),
-                              ),
+                              SizedBox(width: itemWidth, child: newSongTile(i)),
                           ],
                         );
                       },

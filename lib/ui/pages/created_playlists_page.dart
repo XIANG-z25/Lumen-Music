@@ -22,7 +22,7 @@ class CollectionGridPage extends ConsumerWidget {
   final bool isLoggedIn;
   final MusicPlatform? loginPlatform;
   final Widget? trailingAction;
-  final Widget? customBody;
+  final Widget? customSliver;
   final List<Widget> Function(double cardWidth) cardBuilder;
 
   const CollectionGridPage({
@@ -35,7 +35,7 @@ class CollectionGridPage extends ConsumerWidget {
     required this.cardBuilder,
     this.loginPlatform,
     this.trailingAction,
-    this.customBody,
+    this.customSliver,
   });
 
   @override
@@ -45,15 +45,38 @@ class CollectionGridPage extends ConsumerWidget {
     final isMobile = isMobileUi(context);
     final hPad = responsiveHorizontalPadding(context);
 
-    return ListView(
-      key: RouteStorageScope.scrollKey(context, 'collections'),
-      padding: EdgeInsets.fromLTRB(
-        hPad,
-        canGoBack ? 10 : (isMobile ? 16 : 24),
-        hPad,
-        isMobile ? 136 : 48,
-      ),
-      children: [
+    Widget message(String text) => SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 48),
+            child: Center(
+              child: Text(
+                text,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: p.textSecondary, fontSize: 14),
+              ),
+            ),
+          ),
+        );
+
+    Widget body() {
+      if (!isLoggedIn) return message(loggedOutHint);
+      if (customSliver != null) return customSliver!;
+      // Card configurations are cheap; only visible rows get inflated.
+      return SliverLayoutBuilder(
+        builder: (context, constraints) {
+          final cards = cardBuilder(
+            responsiveGridCardWidth(constraints.crossAxisExtent),
+          );
+          if (cards.isEmpty) return message(emptyHint);
+          return SliverCardGrid(
+            itemCount: cards.length,
+            itemBuilder: (_, index, _) => cards[index],
+          );
+        },
+      );
+    }
+
+    final header = <Widget>[
         if (canGoBack)
           Align(
             alignment: Alignment.centerLeft,
@@ -125,48 +148,30 @@ class CollectionGridPage extends ConsumerWidget {
         const SizedBox(height: 12),
         Divider(color: p.divider, height: 1),
         const SizedBox(height: 22),
-        if (!isLoggedIn)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 48),
-            child: Center(
-              child: Text(
-                loggedOutHint,
-                textAlign: TextAlign.center,
-                style: TextStyle(color: p.textSecondary, fontSize: 14),
-              ),
-            ),
-          )
-        else if (customBody != null)
-          customBody!
-        else
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final cardWidth = responsiveGridCardWidth(constraints.maxWidth);
-              final cards = cardBuilder(cardWidth);
-              if (cards.isEmpty) {
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 48),
-                  child: Center(
-                    child: Text(
-                      emptyHint,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: p.textSecondary, fontSize: 14),
-                    ),
-                  ),
-                );
-              }
-              return Wrap(
-                spacing: isMobile ? 10 : 20,
-                runSpacing: isMobile ? 14 : 24,
-                children: cards,
-              );
-            },
+    ];
+
+    return CustomScrollView(
+      key: RouteStorageScope.scrollKey(context, 'collections'),
+      slivers: [
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(
+            hPad,
+            canGoBack ? 10 : (isMobile ? 16 : 24),
+            hPad,
+            0,
           ),
+          sliver: SliverList.list(children: header),
+        ),
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(hPad, 0, hPad, isMobile ? 136 : 48),
+          sliver: body(),
+        ),
       ],
     );
   }
 }
 
+/// Sliver with one lazily built cover grid per platform.
 class PlatformGroupedCollectionBody extends StatelessWidget {
   final List<MusicPlatform> loggedInPlatforms;
   final Map<MusicPlatform, List<Widget> Function(double cardWidth)> sections;
@@ -184,11 +189,10 @@ class PlatformGroupedCollectionBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final isMobile = isMobileUi(context);
 
-    return LayoutBuilder(
+    return SliverLayoutBuilder(
       builder: (context, constraints) {
-        final cardWidth = responsiveGridCardWidth(constraints.maxWidth);
+        final cardWidth = responsiveGridCardWidth(constraints.crossAxisExtent);
         final builtSections = <(MusicPlatform, List<Widget>)>[];
         for (final platform in loggedInPlatforms) {
           final builder = sections[platform];
@@ -197,53 +201,63 @@ class PlatformGroupedCollectionBody extends StatelessWidget {
         }
         final hasAnyCards = builtSections.any((entry) => entry.$2.isNotEmpty);
         if (!hasAnyCards) {
-          return Padding(
-            padding: const EdgeInsets.symmetric(vertical: 48),
-            child: Center(
-              child: Text(
-                emptyHint,
-                textAlign: TextAlign.center,
-                style: TextStyle(color: p.textSecondary, fontSize: 14),
+          return SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 48),
+              child: Center(
+                child: Text(
+                  emptyHint,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: p.textSecondary, fontSize: 14),
+                ),
               ),
             ),
           );
         }
 
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+        return SliverMainAxisGroup(
+          slivers: [
             for (final entry in builtSections)
               if (entry.$2.isNotEmpty || sectionActionBuilder != null) ...[
-                Row(
-                  children: [
-                    PlatformLabelChip(platform: entry.$1),
-                    const SizedBox(width: 8),
-                    Text(
-                      '${entry.$2.length} 项',
-                      style: TextStyle(fontSize: 12.5, color: p.textSecondary),
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Row(
+                      children: [
+                        PlatformLabelChip(platform: entry.$1),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${entry.$2.length} 项',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: p.textSecondary,
+                          ),
+                        ),
+                        const Spacer(),
+                        if (sectionActionBuilder != null)
+                          ?sectionActionBuilder!(entry.$1),
+                      ],
                     ),
-                    const Spacer(),
-                    if (sectionActionBuilder != null)
-                      ?sectionActionBuilder!(entry.$1),
-                  ],
+                  ),
                 ),
-                const SizedBox(height: 12),
                 if (entry.$2.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 18),
-                    child: Text(
-                      '该平台暂无内容',
-                      style: TextStyle(fontSize: 13, color: p.textTertiary),
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 18),
+                      child: Text(
+                        '该平台暂无内容',
+                        style: TextStyle(fontSize: 13, color: p.textTertiary),
+                      ),
                     ),
                   )
-                else ...[
-                  Wrap(
-                    spacing: isMobile ? 10 : 20,
-                    runSpacing: isMobile ? 14 : 24,
-                    children: entry.$2,
+                else
+                  SliverPadding(
+                    padding: const EdgeInsets.only(bottom: 26),
+                    sliver: SliverCardGrid(
+                      itemCount: entry.$2.length,
+                      itemBuilder: (_, index, _) => entry.$2[index],
+                    ),
                   ),
-                  const SizedBox(height: 26),
-                ],
               ],
           ],
         );
@@ -274,13 +288,14 @@ class CreatedPlaylistsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.palette;
     final auth = ref.watch(authProvider);
-    final settings = ref.watch(settingsProvider);
+    final aggregationMode =
+        ref.watch(settingsProvider.select((s) => s.aggregationMode));
     final activePlatform = ref.watch(effectivePlatformProvider);
     final sectionPlatform =
         ref.watch(navigationProvider.select((n) => n.sectionPlatform));
 
     final showAllAggregated =
-        settings.aggregationMode && sectionPlatform == null;
+        aggregationMode && sectionPlatform == null;
     if (showAllAggregated) {
       final loggedInPlatforms = auth.loggedInPlatforms;
       final allCreated = [
@@ -317,7 +332,7 @@ class CreatedPlaylistsPage extends ConsumerWidget {
             ),
           ),
         ),
-        customBody: PlatformGroupedCollectionBody(
+        customSliver: PlatformGroupedCollectionBody(
           loggedInPlatforms: loggedInPlatforms,
           emptyHint: '暂无自建歌单',
           sectionActionBuilder: (platform) => TextButton.icon(
@@ -344,7 +359,7 @@ class CreatedPlaylistsPage extends ConsumerWidget {
     }
 
     final targetPlatform =
-        settings.aggregationMode && sectionPlatform != null
+        aggregationMode && sectionPlatform != null
             ? sectionPlatform
             : activePlatform;
     final isLoggedIn = auth.isPlatformLoggedIn(targetPlatform);
@@ -362,7 +377,7 @@ class CreatedPlaylistsPage extends ConsumerWidget {
       trailingAction: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (settings.aggregationMode && auth.loggedInPlatforms.length > 1) ...[
+          if (aggregationMode && auth.loggedInPlatforms.length > 1) ...[
             OutlinedButton(
               onPressed: () => ref
                   .read(navigationProvider.notifier)

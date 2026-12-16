@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -44,6 +45,12 @@ class MobileShell extends ConsumerStatefulWidget {
 
 class _MobileShellState extends ConsumerState<MobileShell> {
   final PageStorageBucket _pageStorageBucket = PageStorageBucket();
+
+  /// The player sheet has finished opening and hides everything below it.
+  bool _playerCoversShell = false;
+
+  Object? _contentIdentity;
+  Widget? _content;
 
   @override
   void initState() {
@@ -168,6 +175,30 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     );
   }
 
+  /// Returns the same widget instance while the route is unchanged. Opening the
+  /// player or the queue also updates [navigationProvider]; without this the
+  /// visible page would be rebuilt in the first frame of the sheet animation.
+  Widget _contentFor(NavigationState nav) {
+    final identity = (
+      nav.routeId,
+      nav.section,
+      nav.searchQuery,
+      nav.selectedPlaylistTarget,
+      nav.selectedAlbumTarget,
+      nav.selectedArtistTarget,
+    );
+    if (_contentIdentity != identity) {
+      _contentIdentity = identity;
+      _content = _buildMainContent(nav);
+    }
+    return _content!;
+  }
+
+  void _setPlayerCoversShell(bool value) {
+    if (_playerCoversShell == value) return;
+    setState(() => _playerCoversShell = value);
+  }
+
   Widget _buildMainContent(NavigationState nav) {
     final page = switch (nav.section) {
       AppSection.listenNow => const ListenNowPage(),
@@ -226,6 +257,10 @@ class _MobileShellState extends ConsumerState<MobileShell> {
 
     final tabIndex = _tabIndexFor(nav.section);
 
+    // Uncover in the same frame the sheet starts to close.
+    if (!nav.showLyricsOverlay) _playerCoversShell = false;
+    final covered = _playerCoversShell;
+
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -250,22 +285,21 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         backgroundColor: p.windowBg,
         body: Stack(
           children: [
-            Column(
-              children: [
-                Expanded(
-                  child: SafeArea(
-                    bottom: false,
-                    child: PageStorage(
-                      bucket: _pageStorageBucket,
-                      child: SmoothPageSwitcher(
-                        pageKey: ValueKey<String>(nav.contentKey),
-                        transition: nav.transition,
-                        child: _buildMainContent(nav),
-                      ),
+            Positioned.fill(
+              child: _CoveredWhen(
+                covered: covered,
+                child: SafeArea(
+                  bottom: false,
+                  child: PageStorage(
+                    bucket: _pageStorageBucket,
+                    child: SmoothPageSwitcher(
+                      pageKey: ValueKey<String>(nav.contentKey),
+                      transition: nav.transition,
+                      child: _contentFor(nav),
                     ),
                   ),
                 ),
-              ],
+              ),
             ),
 
             // Bottom floating iOS Apple Music Mini-Player + Frosted Tab Bar
@@ -273,16 +307,23 @@ class _MobileShellState extends ConsumerState<MobileShell> {
               left: 0,
               right: 0,
               bottom: 0,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (hasSong) const _MobileMiniPlayerBar(),
-                  _IosBottomTabBar(
-                    currentIndex: tabIndex,
-                    onTap: _onSelectTab,
-                    onDoubleTap: _onDoubleTapTab,
+              child: _CoveredWhen(
+                covered: covered,
+                // Keeps the bars in their own layer: lists scroll beneath them
+                // without re-recording their paint commands.
+                child: RepaintBoundary(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (hasSong) const _MobileMiniPlayerBar(),
+                      _IosBottomTabBar(
+                        currentIndex: tabIndex,
+                        onTap: _onSelectTab,
+                        onDoubleTap: _onDoubleTapTab,
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
 
@@ -296,6 +337,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                 enableDragDismiss: true,
                 startCornerRadius: 26,
                 endCornerRadius: 0,
+                onFullyOpenChanged: _setPlayerCoversShell,
                 child: const LyricsOverlay(),
               ),
             ),
@@ -319,6 +361,116 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       ),
     );
   }
+}
+
+/// Stops painting, hit testing and tickers below an opaque full-screen sheet
+/// while keeping page state and scroll offsets.
+class _CoveredWhen extends StatelessWidget {
+  final bool covered;
+  final Widget child;
+
+  const _CoveredWhen({required this.covered, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return Offstage(
+      offstage: covered,
+      child: TickerMode(enabled: !covered, child: child),
+    );
+  }
+}
+
+/// Playback progress along the bottom edge of the mini player.
+///
+/// The position changes several times per second but moves the bar by only a
+/// pixel or two, so it repaints when the visible width changes and not before.
+class _MiniProgressLine extends StatefulWidget {
+  final ValueListenable<Duration> position;
+  final Duration duration;
+  final Color trackColor;
+  final Color color;
+
+  const _MiniProgressLine({
+    required this.position,
+    required this.duration,
+    required this.trackColor,
+    required this.color,
+  });
+
+  @override
+  State<_MiniProgressLine> createState() => _MiniProgressLineState();
+}
+
+class _MiniProgressLineState extends State<_MiniProgressLine> {
+  /// Progress in 1/400ths, roughly one logical pixel on a phone.
+  static const int _steps = 400;
+
+  late final ValueNotifier<int> _step = ValueNotifier(_currentStep());
+
+  int _currentStep() {
+    final total = widget.duration.inMilliseconds;
+    if (total <= 0) return 0;
+    return (widget.position.value.inMilliseconds * _steps ~/ total)
+        .clamp(0, _steps);
+  }
+
+  void _update() => _step.value = _currentStep();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.position.addListener(_update);
+  }
+
+  @override
+  void didUpdateWidget(covariant _MiniProgressLine old) {
+    super.didUpdateWidget(old);
+    if (old.position != widget.position) {
+      old.position.removeListener(_update);
+      widget.position.addListener(_update);
+    }
+    _update();
+  }
+
+  @override
+  void dispose() {
+    widget.position.removeListener(_update);
+    _step.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return RepaintBoundary(
+      child: CustomPaint(
+        size: const Size(double.infinity, 2),
+        painter: _MiniProgressPainter(_step, widget.trackColor, widget.color),
+      ),
+    );
+  }
+}
+
+class _MiniProgressPainter extends CustomPainter {
+  final ValueListenable<int> step;
+  final Color trackColor;
+  final Color color;
+
+  _MiniProgressPainter(this.step, this.trackColor, this.color)
+      : super(repaint: step);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(Offset.zero & size, Paint()..color = trackColor);
+    final width = size.width * step.value / _MiniProgressLineState._steps;
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, width, size.height),
+      Paint()..color = color,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_MiniProgressPainter old) =>
+      old.step != step || old.trackColor != trackColor || old.color != color;
 }
 
 class _MobileMiniPlayerBar extends ConsumerWidget {
@@ -368,7 +520,7 @@ class _MobileMiniPlayerBar extends ConsumerWidget {
             borderRadius: BorderRadius.circular(14),
             child: AdaptiveFrostedBlur(
               sigma: 24,
-              androidMaxSigma: 20,
+              persistent: true,
               fallbackColor:
                   p.topBarBg.withValues(alpha: p.isDark ? 0.94 : 0.97),
               child: Container(
@@ -384,6 +536,7 @@ class _MobileMiniPlayerBar extends ConsumerWidget {
                             url: song.coverUrl,
                             size: 42,
                             borderRadius: 8,
+                            gapless: true,
                           ),
                           const SizedBox(width: 11),
                           Expanded(
@@ -464,30 +617,11 @@ class _MobileMiniPlayerBar extends ConsumerWidget {
                         ],
                       ),
                     ),
-                    RepaintBoundary(
-                      child: ValueListenableBuilder<Duration>(
-                        valueListenable: playerNotifier.positionNotifier,
-                        builder: (context, position, _) {
-                          final progress = duration.inMilliseconds > 0
-                              ? (position.inMilliseconds /
-                                      duration.inMilliseconds)
-                                  .clamp(0.0, 1.0)
-                              : 0.0;
-                          return SizedBox(
-                            height: 2,
-                            width: double.infinity,
-                            child: Stack(
-                              children: [
-                                Container(color: p.divider),
-                                FractionallySizedBox(
-                                  widthFactor: progress,
-                                  child: Container(color: p.accent),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
+                    _MiniProgressLine(
+                      position: playerNotifier.positionNotifier,
+                      duration: duration,
+                      trackColor: p.divider,
+                      color: p.accent,
                     ),
                   ],
                 ),
@@ -547,7 +681,7 @@ class _IosBottomTabBarState extends State<_IosBottomTabBar> {
 
     return AdaptiveFrostedBlur(
       sigma: 24,
-      androidMaxSigma: 20,
+      persistent: true,
       fallbackColor: p.sidebarBg.withValues(alpha: p.isDark ? 0.95 : 0.98),
       child: Container(
         decoration: BoxDecoration(
@@ -611,6 +745,7 @@ class _SlideSheetOverlay extends StatefulWidget {
   final double? heightFactor;
   final double startCornerRadius;
   final double endCornerRadius;
+  final ValueChanged<bool>? onFullyOpenChanged;
   final Widget child;
 
   const _SlideSheetOverlay({
@@ -623,6 +758,7 @@ class _SlideSheetOverlay extends StatefulWidget {
     this.heightFactor,
     this.startCornerRadius = 24,
     this.endCornerRadius = 0,
+    this.onFullyOpenChanged,
   });
 
   @override
@@ -645,6 +781,7 @@ class _SlideSheetOverlayState extends State<_SlideSheetOverlay>
       value: widget.visible ? 1.0 : 0.0,
     );
     _controller.addStatusListener((status) {
+      widget.onFullyOpenChanged?.call(status == AnimationStatus.completed);
       if (status == AnimationStatus.dismissed ||
           status == AnimationStatus.completed) {
         _useLinearCurve = false;
@@ -725,7 +862,8 @@ class _SlideSheetOverlayState extends State<_SlideSheetOverlay>
           ignoring: !widget.visible,
           child: AnimatedBuilder(
             animation: _controller,
-            child: widget.child,
+            // Sliding the sheet only moves this layer.
+            child: RepaintBoundary(child: widget.child),
             builder: (context, child) {
               final t = _curvedValue.clamp(0.0, 1.0);
               final radius = lerpDouble(
@@ -735,6 +873,7 @@ class _SlideSheetOverlayState extends State<_SlideSheetOverlay>
               )!;
 
               Widget sheet = ClipRRect(
+                clipBehavior: radius < 0.5 ? Clip.none : Clip.antiAlias,
                 borderRadius: BorderRadius.vertical(
                   top: Radius.circular(radius),
                 ),

@@ -114,8 +114,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final currentSongKey =
         ref.watch(playerProvider.select((s) => s.currentSong?.uniqueKey));
     final authState = ref.watch(authProvider);
-    final localMusic = ref.watch(localMusicProvider);
-    final settings = ref.watch(settingsProvider);
+    final downloadedKeys = ref.watch(downloadedSongKeysProvider);
+    final aggregationMode =
+        ref.watch(settingsProvider.select((s) => s.aggregationMode));
     final activePlatform = ref.watch(effectivePlatformProvider);
 
     return asyncResults.when(
@@ -128,7 +129,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       ),
       data: (results) {
         final effectivePlatformFilter =
-            settings.aggregationMode ? _platformFilter : null;
+            aggregationMode ? _platformFilter : null;
         final displayed = results.filteredBy(effectivePlatformFilter);
         final showArtists = (_categoryFilter == 0 || _categoryFilter == 3) &&
             displayed.artists.isNotEmpty;
@@ -138,15 +139,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             displayed.playlists.isNotEmpty;
         final showSongs = _categoryFilter == 0 || _categoryFilter == 1;
 
-        return ListView(
-          key: RouteStorageScope.scrollKey(context, 'search_results'),
-          padding: EdgeInsets.fromLTRB(
-            hPad,
-            isMobile ? 16 : 24,
-            hPad,
-            bottomPad,
-          ),
-          children: [
+        final songs = displayed.songs;
+        final header = <Widget>[
             _SearchInputBar(
               controller: _controller,
               focusNode: _searchFocusNode,
@@ -173,7 +167,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 GestureDetector(
                   onTap: () => showPlatformAccountMenu(context),
                   child: _SearchModePill(
-                    aggregationMode: settings.aggregationMode,
+                    aggregationMode: aggregationMode,
                     platform: activePlatform,
                     compact: isMobile,
                   ),
@@ -182,7 +176,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             ),
             const SizedBox(height: 8),
             Divider(color: p.divider, height: 1),
-            if (settings.aggregationMode) ...[
+            if (aggregationMode) ...[
               const SizedBox(height: 12),
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
@@ -424,47 +418,58 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                     style: TextStyle(color: p.textSecondary),
                   ),
                 )
-              else
-                for (var i = 0; i < displayed.songs.length; i++)
-                  SongRow(
+            ],
+        ];
+
+        return CustomScrollView(
+          key: RouteStorageScope.scrollKey(context, 'search_results'),
+          slivers: [
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(hPad, isMobile ? 16 : 24, hPad, 0),
+              sliver: SliverList.list(children: header),
+            ),
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(hPad, 0, hPad, bottomPad),
+              sliver: SongSliverList(
+                itemCount: showSongs ? songs.length : 0,
+                itemBuilder: (context, i) {
+                  final song = songs[i];
+                  return SongRow(
                     index: i,
-                    song: displayed.songs[i],
-                    isPlaying: currentSongKey == displayed.songs[i].uniqueKey,
-                    isLiked: authState.isSongLiked(displayed.songs[i]),
-                    badgeText: localMusic.isDownloaded(
-                      displayed.songs[i].id,
-                      uniqueKey: displayed.songs[i].uniqueKey,
-                    )
-                        ? '已下载'
-                        : null,
+                    song: song,
+                    isPlaying: currentSongKey == song.uniqueKey,
+                    isLiked: authState.isSongLiked(song),
+                    badgeText:
+                        downloadedKeys.contains(song.uniqueKey) ? '已下载' : null,
                     onTap: () => ref
                         .read(playerProvider.notifier)
-                        .playQueue(displayed.songs, initialIndex: i),
-                    onToggleLike:
-                        authState.isPlatformLoggedIn(displayed.songs[i].platform)
-                            ? () async {
-                                final res = await ref
-                                    .read(authProvider.notifier)
-                                    .toggleLikeSong(displayed.songs[i]);
-                                if (context.mounted) {
-                                  showAppToast(context, res.message);
-                                }
-                              }
-                            : null,
+                        .playQueue(songs, initialIndex: i),
+                    onToggleLike: authState.isPlatformLoggedIn(song.platform)
+                        ? () async {
+                            final res = await ref
+                                .read(authProvider.notifier)
+                                .toggleLikeSong(song);
+                            if (context.mounted) {
+                              showAppToast(context, res.message);
+                            }
+                          }
+                        : null,
                     onSecondaryTapUp: (details) => showSongContextMenu(
                       context: context,
                       ref: ref,
                       globalPosition: details.globalPosition,
-                      song: displayed.songs[i],
+                      song: song,
                     ),
                     onMorePressed: (pos) => showSongContextMenu(
                       context: context,
                       ref: ref,
                       globalPosition: pos,
-                      song: displayed.songs[i],
+                      song: song,
                     ),
-                  ),
-            ],
+                  );
+                },
+              ),
+            ),
           ],
         );
       },
@@ -478,12 +483,14 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     double hPad,
     double bottomPad,
   ) {
-    final settings = ref.watch(settingsProvider);
+    final aggregationMode =
+        ref.watch(settingsProvider.select((s) => s.aggregationMode));
     final activePlatform = ref.watch(effectivePlatformProvider);
-    final history = settings.searchHistory;
+    final history =
+        ref.watch(settingsProvider.select((s) => s.searchHistory));
 
     // Categories shown in hot search tabs: active platform + all 3 official boards
-    final selectedBoardTab = settings.aggregationMode
+    final selectedBoardTab = aggregationMode
         ? _hotPlatformTab
         : (_hotPlatformTab ?? activePlatform);
 
@@ -515,7 +522,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             GestureDetector(
               onTap: () => showPlatformAccountMenu(context),
               child: _SearchModePill(
-                aggregationMode: settings.aggregationMode,
+                aggregationMode: aggregationMode,
                 platform: activePlatform,
                 compact: isMobile,
               ),
@@ -1125,6 +1132,7 @@ class _SearchArtistCardState extends State<_SearchArtistCard> {
                                     image: NeteaseNetworkImage(
                                       resolved.primary,
                                       fallbackUrl: resolved.fallback,
+                                      decodePx: 300,
                                     ),
                                     fit: BoxFit.cover,
                                     errorBuilder: (_, _, _) => Icon(

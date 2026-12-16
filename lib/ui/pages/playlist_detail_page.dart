@@ -292,8 +292,8 @@ class _TrackCollectionDetailView extends ConsumerWidget {
     final currentSongKey =
         ref.watch(playerProvider.select((s) => s.currentSong?.uniqueKey));
     final authState = ref.watch(authProvider);
-    final navState = ref.watch(navigationProvider);
-    final localMusic = ref.watch(localMusicProvider);
+    final canGoBack = ref.watch(navigationProvider.select((n) => n.canGoBack));
+    final downloadedKeys = ref.watch(downloadedSongKeysProvider);
     final isCompact = isMobileUi(context);
     final hPad = responsiveHorizontalPadding(context);
     final bottomPad = isCompact ? 136.0 : 48.0;
@@ -301,7 +301,7 @@ class _TrackCollectionDetailView extends ConsumerWidget {
     return CustomScrollView(
       key: RouteStorageScope.scrollKey(context, 'collection'),
       slivers: [
-        if (navState.canGoBack)
+        if (canGoBack)
           SliverToBoxAdapter(
             child: Padding(
               padding: EdgeInsets.fromLTRB(isCompact ? 8 : 28, 12, hPad, 0),
@@ -331,7 +331,7 @@ class _TrackCollectionDetailView extends ConsumerWidget {
           child: Padding(
             padding: EdgeInsets.fromLTRB(
               hPad,
-              navState.canGoBack ? 8 : 24,
+              canGoBack ? 8 : 24,
               hPad,
               20,
             ),
@@ -608,7 +608,7 @@ class _TrackCollectionDetailView extends ConsumerWidget {
         ),
         SliverPadding(
           padding: EdgeInsets.fromLTRB(hPad, 0, hPad, bottomPad),
-          sliver: SliverList.builder(
+          sliver: SongSliverList(
             itemCount: tracks.length,
             itemBuilder: (context, index) {
               final song = tracks[index];
@@ -619,10 +619,7 @@ class _TrackCollectionDetailView extends ConsumerWidget {
                 song: song,
                 isPlaying: isCurrent,
                 isLiked: isLiked,
-                badgeText: localMusic.isDownloaded(
-                  song.id,
-                  uniqueKey: song.uniqueKey,
-                )
+                badgeText: downloadedKeys.contains(song.uniqueKey)
                     ? '已下载'
                     : null,
                 onTap: () => ref

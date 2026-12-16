@@ -136,12 +136,13 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
   Widget build(BuildContext context) {
     final p = context.palette;
     final auth = ref.watch(authProvider);
-    final settings = ref.watch(settingsProvider);
+    final aggregationMode =
+        ref.watch(settingsProvider.select((s) => s.aggregationMode));
     final selectedPlatform = _resolvePlatform(ref);
     final isPlatformLoggedIn = auth.isPlatformLoggedIn(selectedPlatform);
     final cloudAsync =
         ref.watch(cloudDriveByPlatformProvider(selectedPlatform));
-    final localMusic = ref.watch(localMusicProvider);
+    final downloadedKeys = ref.watch(downloadedSongKeysProvider);
     final currentSongKey =
         ref.watch(playerProvider.select((s) => s.currentSong?.uniqueKey));
     final canGoBack = ref.watch(navigationProvider.select((n) => n.canGoBack));
@@ -152,7 +153,7 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
         CloudDriveData(platform: selectedPlatform);
     final filteredItems = _filterItems(cloudData.items);
     final playableSongs = filteredItems.map((e) => e.song).toList();
-    final showSwitcher = settings.aggregationMode ||
+    final showSwitcher = aggregationMode ||
         (auth.isPlatformLoggedIn(MusicPlatform.netease) &&
             auth.isPlatformLoggedIn(MusicPlatform.kugou));
 
@@ -470,15 +471,12 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
               hPad,
               isMobile ? 136 : 48,
             ),
-            sliver: SliverList.builder(
+            sliver: SongSliverList(
               itemCount: filteredItems.length,
               itemBuilder: (context, index) {
                 final item = filteredItems[index];
                 final song = item.song;
-                final isDownloaded = localMusic.isDownloaded(
-                  song.id,
-                  uniqueKey: song.uniqueKey,
-                );
+                final isDownloaded = downloadedKeys.contains(song.uniqueKey);
                 final badge = _badgeForItem(item, isDownloaded);
 
                 return SongRow(

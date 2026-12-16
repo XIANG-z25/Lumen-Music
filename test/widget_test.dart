@@ -691,7 +691,13 @@ void main() {
     await tester.pumpAndSettle();
 
     // Open song context sheet -> navigate to AlbumDetailPage.
-    await tester.tap(find.byTooltip('更多操作').first);
+    await tester.tap(
+      find
+          .byWidgetPredicate(
+            (w) => w is Semantics && w.properties.label == '更多操作',
+          )
+          .first,
+    );
     await tester.pumpAndSettle();
     expect(find.text('专辑 · Sample Album'), findsOneWidget);
     expect(find.text('艺人 · Sample Artist'), findsOneWidget);

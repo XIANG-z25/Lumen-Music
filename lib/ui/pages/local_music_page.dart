@@ -486,7 +486,7 @@ class _LocalMusicPageState extends ConsumerState<LocalMusicPage> {
               hPad,
               isMobile ? 136 : 48,
             ),
-            sliver: SliverList.builder(
+            sliver: SongSliverList(
               itemCount: displayedSongs.length,
               itemBuilder: (context, index) {
                 final song = displayedSongs[index];

@@ -54,14 +54,20 @@ class LumenMusicApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final settings = ref.watch(settingsProvider);
+    // Select only what the theme needs: settings also carry fast-changing
+    // fields (sleep timer ticks, login status...) that must not rebuild the app.
+    final (themeMode, accent) = ref.watch(
+      settingsProvider.select(
+        (s) => (s.themePreference.toThemeMode, s.accentColor),
+      ),
+    );
 
     return MaterialApp(
       title: 'Lumen Music',
       debugShowCheckedModeBanner: false,
-      themeMode: settings.themePreference.toThemeMode,
-      theme: AppleMusicTheme.light(accent: settings.accentColor),
-      darkTheme: AppleMusicTheme.dark(accent: settings.accentColor),
+      themeMode: themeMode,
+      theme: AppleMusicTheme.light(accent: accent),
+      darkTheme: AppleMusicTheme.dark(accent: accent),
       scrollBehavior: const MaterialScrollBehavior().copyWith(
         dragDevices: {
           PointerDeviceKind.touch,

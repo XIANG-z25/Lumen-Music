@@ -63,12 +63,13 @@ class SubscribedPlaylistsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.palette;
     final auth = ref.watch(authProvider);
-    final settings = ref.watch(settingsProvider);
+    final aggregationMode =
+        ref.watch(settingsProvider.select((s) => s.aggregationMode));
     final activePlatform = ref.watch(effectivePlatformProvider);
     final sectionPlatform =
         ref.watch(navigationProvider.select((n) => n.sectionPlatform));
 
-    if (settings.aggregationMode && sectionPlatform == null) {
+    if (aggregationMode && sectionPlatform == null) {
       final loggedInPlatforms = auth.loggedInPlatforms;
       final totalCount = loggedInPlatforms.fold<int>(
         0,
@@ -87,7 +88,7 @@ class SubscribedPlaylistsPage extends ConsumerWidget {
           onRefresh: () => ref.read(authProvider.notifier).refreshPlaylists(),
           doneToast: '已刷新收藏歌单',
         ),
-        customBody: PlatformGroupedCollectionBody(
+        customSliver: PlatformGroupedCollectionBody(
           loggedInPlatforms: loggedInPlatforms,
           emptyHint: '暂无收藏歌单',
           sections: {
@@ -109,7 +110,7 @@ class SubscribedPlaylistsPage extends ConsumerWidget {
     }
 
     final targetPlatform =
-        settings.aggregationMode && sectionPlatform != null
+        aggregationMode && sectionPlatform != null
             ? sectionPlatform
             : activePlatform;
     final isLoggedIn = auth.isPlatformLoggedIn(targetPlatform);
@@ -127,7 +128,7 @@ class SubscribedPlaylistsPage extends ConsumerWidget {
       trailingAction: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (settings.aggregationMode && auth.loggedInPlatforms.length > 1) ...[
+          if (aggregationMode && auth.loggedInPlatforms.length > 1) ...[
             OutlinedButton(
               onPressed: () => ref
                   .read(navigationProvider.notifier)
@@ -168,12 +169,13 @@ class SubscribedAlbumsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.palette;
     final auth = ref.watch(authProvider);
-    final settings = ref.watch(settingsProvider);
+    final aggregationMode =
+        ref.watch(settingsProvider.select((s) => s.aggregationMode));
     final activePlatform = ref.watch(effectivePlatformProvider);
     final sectionPlatform =
         ref.watch(navigationProvider.select((n) => n.sectionPlatform));
 
-    if (settings.aggregationMode && sectionPlatform == null) {
+    if (aggregationMode && sectionPlatform == null) {
       final loggedInPlatforms = auth.loggedInPlatforms;
       final totalCount = loggedInPlatforms.fold<int>(
         0,
@@ -193,7 +195,7 @@ class SubscribedAlbumsPage extends ConsumerWidget {
               ref.read(authProvider.notifier).refreshSubscribedAlbums(),
           doneToast: '已刷新收藏专辑',
         ),
-        customBody: PlatformGroupedCollectionBody(
+        customSliver: PlatformGroupedCollectionBody(
           loggedInPlatforms: loggedInPlatforms,
           emptyHint: '暂无收藏专辑',
           sections: {
@@ -215,7 +217,7 @@ class SubscribedAlbumsPage extends ConsumerWidget {
     }
 
     final targetPlatform =
-        settings.aggregationMode && sectionPlatform != null
+        aggregationMode && sectionPlatform != null
             ? sectionPlatform
             : activePlatform;
     final isLoggedIn = auth.isPlatformLoggedIn(targetPlatform);
@@ -233,7 +235,7 @@ class SubscribedAlbumsPage extends ConsumerWidget {
       trailingAction: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (settings.aggregationMode && auth.loggedInPlatforms.length > 1) ...[
+          if (aggregationMode && auth.loggedInPlatforms.length > 1) ...[
             OutlinedButton(
               onPressed: () => ref
                   .read(navigationProvider.notifier)

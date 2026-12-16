@@ -37,6 +37,23 @@ class ArtistLinksText extends StatefulWidget {
 
 class _ArtistLinksTextState extends State<ArtistLinksText> {
   final List<TapGestureRecognizer> _recognizers = [];
+  List<InlineSpan>? _spans;
+
+  @override
+  void didUpdateWidget(covariant ArtistLinksText old) {
+    super.didUpdateWidget(old);
+    // Callbacks are read through `widget` when tapped, so a new closure alone
+    // does not invalidate the spans; list rows rebuild far more often than
+    // their text changes.
+    if (!identical(old.artists, widget.artists) ||
+        !identical(old.trailingAlbum, widget.trailingAlbum) ||
+        old.fallbackText != widget.fallbackText ||
+        old.linkHoverStyle != widget.linkHoverStyle ||
+        (old.onArtistTap == null) != (widget.onArtistTap == null) ||
+        (old.onAlbumTap == null) != (widget.onAlbumTap == null)) {
+      _spans = null;
+    }
+  }
 
   @override
   void dispose() {
@@ -51,8 +68,7 @@ class _ArtistLinksTextState extends State<ArtistLinksText> {
     _recognizers.clear();
   }
 
-  @override
-  Widget build(BuildContext context) {
+  List<InlineSpan> _buildSpans() {
     _disposeRecognizers();
 
     final spans = <InlineSpan>[];
@@ -67,7 +83,7 @@ class _ArtistLinksTextState extends State<ArtistLinksText> {
         final canTap = artist.hasIdentity && widget.onArtistTap != null;
         if (canTap) {
           final recognizer = TapGestureRecognizer()
-            ..onTap = () => widget.onArtistTap!(artist);
+            ..onTap = () => widget.onArtistTap?.call(artist);
           _recognizers.add(recognizer);
           spans.add(
             TextSpan(
@@ -89,7 +105,7 @@ class _ArtistLinksTextState extends State<ArtistLinksText> {
       final canTapAlbum = album.hasIdentity && widget.onAlbumTap != null;
       if (canTapAlbum) {
         final recognizer = TapGestureRecognizer()
-          ..onTap = () => widget.onAlbumTap!(album);
+          ..onTap = () => widget.onAlbumTap?.call(album);
         _recognizers.add(recognizer);
         spans.add(
           TextSpan(
@@ -103,9 +119,13 @@ class _ArtistLinksTextState extends State<ArtistLinksText> {
         spans.add(TextSpan(text: album.name));
       }
     }
+    return spans;
+  }
 
+  @override
+  Widget build(BuildContext context) {
     return Text.rich(
-      TextSpan(style: widget.style, children: spans),
+      TextSpan(style: widget.style, children: _spans ??= _buildSpans()),
       maxLines: widget.maxLines,
       overflow: TextOverflow.ellipsis,
       textAlign: widget.textAlign,

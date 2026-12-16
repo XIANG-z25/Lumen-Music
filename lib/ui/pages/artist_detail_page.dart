@@ -45,8 +45,8 @@ class _ArtistDetailPageState extends ConsumerState<ArtistDetailPage> {
     final currentSongKey =
         ref.watch(playerProvider.select((s) => s.currentSong?.uniqueKey));
     final authState = ref.watch(authProvider);
-    final navState = ref.watch(navigationProvider);
-    final localMusic = ref.watch(localMusicProvider);
+    final canGoBack = ref.watch(navigationProvider.select((n) => n.canGoBack));
+    final downloadedKeys = ref.watch(downloadedSongKeysProvider);
     final isCompact = isMobileUi(context);
     final hPad = responsiveHorizontalPadding(context);
     final bottomPad = isCompact ? 136.0 : 48.0;
@@ -84,7 +84,7 @@ class _ArtistDetailPageState extends ConsumerState<ArtistDetailPage> {
         return CustomScrollView(
           key: RouteStorageScope.scrollKey(context, 'artist'),
           slivers: [
-            if (navState.canGoBack)
+            if (canGoBack)
               SliverToBoxAdapter(
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(isCompact ? 8 : 28, 12, hPad, 0),
@@ -114,7 +114,7 @@ class _ArtistDetailPageState extends ConsumerState<ArtistDetailPage> {
               child: Padding(
                 padding: EdgeInsets.fromLTRB(
                   hPad,
-                  navState.canGoBack ? 8 : 24,
+                  canGoBack ? 8 : 24,
                   hPad,
                   20,
                 ),
@@ -176,7 +176,7 @@ class _ArtistDetailPageState extends ConsumerState<ArtistDetailPage> {
               ),
               SliverPadding(
                 padding: EdgeInsets.symmetric(horizontal: hPad),
-                sliver: SliverList.builder(
+                sliver: SongSliverList(
                   itemCount: visibleSongs.length,
                   itemBuilder: (context, index) {
                     final song = visibleSongs[index];
@@ -185,10 +185,7 @@ class _ArtistDetailPageState extends ConsumerState<ArtistDetailPage> {
                       song: song,
                       isPlaying: currentSongKey == song.uniqueKey,
                       isLiked: authState.isSongLiked(song),
-                      badgeText: localMusic.isDownloaded(
-                        song.id,
-                        uniqueKey: song.uniqueKey,
-                      )
+                      badgeText: downloadedKeys.contains(song.uniqueKey)
                           ? '已下载'
                           : null,
                       onTap: () => ref
@@ -221,49 +218,38 @@ class _ArtistDetailPageState extends ConsumerState<ArtistDetailPage> {
                 ),
               ),
             ],
-            if (detail.albums.isNotEmpty)
+            if (detail.albums.isNotEmpty) ...[
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: EdgeInsets.fromLTRB(hPad, 26, hPad, bottomPad),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '热门专辑',
-                        style: TextStyle(
-                          fontSize: isCompact ? 19 : 21,
-                          fontWeight: FontWeight.w700,
-                          color: p.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      LayoutBuilder(
-                        builder: (context, constraints) {
-                          final cardWidth = responsiveGridCardWidth(
-                            constraints.maxWidth,
-                            desktopWidth: 176,
-                          );
-                          return Wrap(
-                            spacing: isCompact ? 10 : 20,
-                            runSpacing: isCompact ? 14 : 24,
-                            children: [
-                              for (final album in detail.albums)
-                                AlbumCard(
-                                  album: album,
-                                  width: cardWidth,
-                                  onTap: () => ref
-                                      .read(navigationProvider.notifier)
-                                      .openAlbumItem(album),
-                                ),
-                            ],
-                          );
-                        },
-                      ),
-                    ],
+                  padding: EdgeInsets.fromLTRB(hPad, 26, hPad, 14),
+                  child: Text(
+                    '热门专辑',
+                    style: TextStyle(
+                      fontSize: isCompact ? 19 : 21,
+                      fontWeight: FontWeight.w700,
+                      color: p.textPrimary,
+                    ),
                   ),
                 ),
-              )
-            else
+              ),
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(hPad, 0, hPad, bottomPad),
+                sliver: SliverCardGrid(
+                  itemCount: detail.albums.length,
+                  desktopCardWidth: 176,
+                  itemBuilder: (context, index, cardWidth) {
+                    final album = detail.albums[index];
+                    return AlbumCard(
+                      album: album,
+                      width: cardWidth,
+                      onTap: () => ref
+                          .read(navigationProvider.notifier)
+                          .openAlbumItem(album),
+                    );
+                  },
+                ),
+              ),
+            ] else
               SliverToBoxAdapter(child: SizedBox(height: bottomPad)),
           ],
         );
@@ -299,6 +285,7 @@ class _ArtistDetailPageState extends ConsumerState<ArtistDetailPage> {
                     image: NeteaseNetworkImage(
                       resolved.primary,
                       fallbackUrl: resolved.fallback,
+                      decodePx: 480,
                     ),
                     fit: BoxFit.cover,
                     errorBuilder: (_, _, _) => Icon(

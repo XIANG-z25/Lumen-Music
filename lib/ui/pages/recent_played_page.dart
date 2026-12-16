@@ -19,8 +19,10 @@ import '../widgets/song_context_menu.dart';
 import '../widgets/song_row.dart';
 
 final _cloudRecentSongsProvider = FutureProvider<List<SongItem>>((ref) async {
-  final auth = ref.watch(authProvider);
-  if (!auth.isPlatformLoggedIn(MusicPlatform.netease)) return const [];
+  final loggedIn = ref.watch(
+    authProvider.select((a) => a.isPlatformLoggedIn(MusicPlatform.netease)),
+  );
+  if (!loggedIn) return const [];
   return NeteaseClient.instance.getRecentSongs(limit: 100);
 });
 
@@ -35,15 +37,16 @@ class RecentPlayedPage extends ConsumerWidget {
     final currentSongKey =
         ref.watch(playerProvider.select((s) => s.currentSong?.uniqueKey));
     final auth = ref.watch(authProvider);
-    final localMusic = ref.watch(localMusicProvider);
-    final settings = ref.watch(settingsProvider);
+    final downloadedKeys = ref.watch(downloadedSongKeysProvider);
+    final aggregationMode =
+        ref.watch(settingsProvider.select((s) => s.aggregationMode));
     final activePlatform = ref.watch(effectivePlatformProvider);
 
     final cloudSongs = cloudAsync.asData?.value ?? const <SongItem>[];
     final seen = <String>{};
     final songs = <SongItem>[];
     void addIfVisible(SongItem s) {
-      if (!settings.aggregationMode &&
+      if (!aggregationMode &&
           !s.isLocal &&
           s.platform != activePlatform) {
         return;
@@ -123,7 +126,7 @@ class RecentPlayedPage extends ConsumerWidget {
                             const SizedBox(width: 10),
                             GestureDetector(
                               onTap: () => showPlatformAccountMenu(context),
-                              child: settings.aggregationMode
+                              child: aggregationMode
                                   ? Container(
                                       padding: const EdgeInsets.symmetric(
                                         horizontal: 8,
@@ -171,7 +174,7 @@ class RecentPlayedPage extends ConsumerWidget {
                             child: CupertinoActivityIndicator(radius: 9),
                           ),
                         if (auth.isPlatformLoggedIn(MusicPlatform.netease) &&
-                            (settings.aggregationMode ||
+                            (aggregationMode ||
                                 activePlatform == MusicPlatform.netease))
                           IconButton(
                             tooltip: '同步云端最近播放',
@@ -283,14 +286,11 @@ class RecentPlayedPage extends ConsumerWidget {
               hPad,
               isMobile ? 136 : 48,
             ),
-            sliver: SliverList.builder(
+            sliver: SongSliverList(
               itemCount: songs.length,
               itemBuilder: (context, index) {
                 final song = songs[index];
-                final isDownloaded = localMusic.isDownloaded(
-                  song.id,
-                  uniqueKey: song.uniqueKey,
-                );
+                final isDownloaded = downloadedKeys.contains(song.uniqueKey);
                 return SongRow(
                   index: index,
                   song: song,
