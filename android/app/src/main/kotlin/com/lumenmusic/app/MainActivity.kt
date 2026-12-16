@@ -15,7 +15,9 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.provider.Settings
+import android.view.MotionEvent
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterSurfaceView
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.Executors
@@ -30,6 +32,7 @@ class MainActivity : FlutterActivity() {
         private const val REQ_NOTIF_PERMISSION = 4003
     }
 
+    private val refreshRate = RefreshRateController(this)
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private var pendingScanResult: MethodChannel.Result? = null
     private var pendingFolderResult: MethodChannel.Result? = null
@@ -37,6 +40,26 @@ class MainActivity : FlutterActivity() {
     private var pendingOpenNowPlaying = false
     private var preferredOutputRoute: String = "auto"
     private var audioDeviceCallback: Any? = null
+
+    override fun onFlutterSurfaceViewCreated(flutterSurfaceView: FlutterSurfaceView) {
+        super.onFlutterSurfaceViewCreated(flutterSurfaceView)
+        refreshRate.attachSurface(flutterSurfaceView)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshRate.onResume()
+    }
+
+    override fun onPause() {
+        refreshRate.onPause()
+        super.onPause()
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        refreshRate.onTouch()
+        return super.dispatchTouchEvent(event)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -121,6 +144,13 @@ class MainActivity : FlutterActivity() {
                 "openMediaOutputSwitcher" -> {
                     result.success(openSystemMediaOutputSwitcher())
                 }
+                "setRefreshRateMode" -> {
+                    RefreshRateController.mode =
+                        RefreshRateController.Mode.fromId(call.argument<String>("mode"))
+                    refreshRate.onModeChanged()
+                    result.success(null)
+                }
+                "maxRefreshRate" -> result.success(refreshRate.highestRate()?.toDouble())
                 "stopService" -> {
                     val intent = Intent(this, MusicPlaybackService::class.java).apply {
                         action = MusicPlaybackService.ACTION_STOP

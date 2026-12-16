@@ -39,6 +39,7 @@ class SettingsState {
   final GlobalStatusLyricMode globalStatusLyricMode;
   final bool enableInAppGlobalLyricBar;
   final bool androidLowPowerBlur;
+  final RefreshRateMode refreshRateMode;
   final int audioCacheMaxBytes;
   final int openDesktopLyricsCustomizerSeq;
   final int cacheSizeBytes;
@@ -67,6 +68,7 @@ class SettingsState {
     this.globalStatusLyricMode = GlobalStatusLyricMode.subtitle,
     this.enableInAppGlobalLyricBar = true,
     this.androidLowPowerBlur = false,
+    this.refreshRateMode = RefreshRateMode.smart,
     this.audioCacheMaxBytes = AppPaths.defaultAudioCacheLimitBytes,
     this.openDesktopLyricsCustomizerSeq = 0,
     this.cacheSizeBytes = 0,
@@ -102,6 +104,7 @@ class SettingsState {
     GlobalStatusLyricMode? globalStatusLyricMode,
     bool? enableInAppGlobalLyricBar,
     bool? androidLowPowerBlur,
+    RefreshRateMode? refreshRateMode,
     int? audioCacheMaxBytes,
     int? openDesktopLyricsCustomizerSeq,
     int? cacheSizeBytes,
@@ -138,6 +141,7 @@ class SettingsState {
           enableInAppGlobalLyricBar ?? this.enableInAppGlobalLyricBar,
       androidLowPowerBlur:
           androidLowPowerBlur ?? this.androidLowPowerBlur,
+      refreshRateMode: refreshRateMode ?? this.refreshRateMode,
       audioCacheMaxBytes: audioCacheMaxBytes ?? this.audioCacheMaxBytes,
       openDesktopLyricsCustomizerSeq:
           openDesktopLyricsCustomizerSeq ?? this.openDesktopLyricsCustomizerSeq,
@@ -279,6 +283,8 @@ class SettingsNotifier extends Notifier<SettingsState> {
       ),
       enableInAppGlobalLyricBar: map['enableInAppGlobalLyricBar'] != false,
       androidLowPowerBlur: map['androidLowPowerBlur'] == true,
+      refreshRateMode:
+          RefreshRateMode.fromId(map['refreshRateMode']?.toString()),
       audioCacheMaxBytes: (map['audioCacheMaxBytes'] as num?)?.toInt() ??
           AppPaths.defaultAudioCacheLimitBytes,
       shortcuts: parsedShortcuts,
@@ -291,6 +297,9 @@ class SettingsNotifier extends Notifier<SettingsState> {
       );
       AndroidAudioService.instance.setDesktopLyricsEnabledHandler(
         (enabled) => unawaited(setDesktopLyricsEnabled(enabled)),
+      );
+      unawaited(
+        AndroidAudioService.instance.setRefreshRateMode(state.refreshRateMode),
       );
     }
 
@@ -342,6 +351,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
           'globalStatusLyricMode': state.globalStatusLyricMode.id,
           'enableInAppGlobalLyricBar': state.enableInAppGlobalLyricBar,
           'androidLowPowerBlur': state.androidLowPowerBlur,
+          'refreshRateMode': state.refreshRateMode.id,
           'audioCacheMaxBytes': state.audioCacheMaxBytes,
           'shortcuts': shortcutsMap,
         });
@@ -367,6 +377,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
             'globalStatusLyricMode': state.globalStatusLyricMode.id,
             'enableInAppGlobalLyricBar': state.enableInAppGlobalLyricBar,
             'androidLowPowerBlur': state.androidLowPowerBlur,
+            'refreshRateMode': state.refreshRateMode.id,
             'audioCacheMaxBytes': state.audioCacheMaxBytes,
             'shortcuts': shortcutsMap,
           }),
@@ -593,6 +604,12 @@ class SettingsNotifier extends Notifier<SettingsState> {
           ? '已开启省电磨砂模式（禁用实时背景模糊）'
           : '已恢复常规磨砂视觉效果',
     );
+    await _persist();
+  }
+
+  Future<void> setRefreshRateMode(RefreshRateMode mode) async {
+    state = state.copyWith(refreshRateMode: mode);
+    await AndroidAudioService.instance.setRefreshRateMode(mode);
     await _persist();
   }
 

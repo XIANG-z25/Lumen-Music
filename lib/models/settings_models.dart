@@ -89,6 +89,25 @@ enum GlobalStatusLyricMode {
   }
 }
 
+/// How the app asks Android for the display refresh rate.
+enum RefreshRateMode {
+  smart('smart', '智能', '滑动时自动升到屏幕最高刷新率，静止后交还系统降频'),
+  max('max', '最高', '应用在前台时始终请求屏幕最高刷新率，耗电更多'),
+  standard('standard', '60Hz', '固定请求 60Hz，最省电');
+
+  final String id;
+  final String label;
+  final String description;
+  const RefreshRateMode(this.id, this.label, this.description);
+
+  static RefreshRateMode fromId(String? id) {
+    return RefreshRateMode.values.firstWhere(
+      (e) => e.id == id,
+      orElse: () => RefreshRateMode.smart,
+    );
+  }
+}
+
 class DesktopLyricsConfig {
   final bool enabled;
   final bool locked;

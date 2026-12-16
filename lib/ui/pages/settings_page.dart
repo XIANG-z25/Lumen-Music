@@ -954,6 +954,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   ref.read(settingsProvider.notifier).setAndroidLowPowerBlur(v),
             ),
             Divider(color: p.divider, height: 1),
+            const _RefreshRateRow(),
+            Divider(color: p.divider, height: 1),
           ],
           Padding(
             padding: const EdgeInsets.symmetric(
@@ -1766,6 +1768,66 @@ class _ColorSliderRow extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _RefreshRateRow extends ConsumerStatefulWidget {
+  const _RefreshRateRow();
+
+  @override
+  ConsumerState<_RefreshRateRow> createState() => _RefreshRateRowState();
+}
+
+class _RefreshRateRowState extends ConsumerState<_RefreshRateRow> {
+  final Future<double?> _maxRate =
+      AndroidAudioService.instance.maxRefreshRate();
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final mode = ref.watch(settingsProvider.select((s) => s.refreshRateMode));
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          FutureBuilder<double?>(
+            future: _maxRate,
+            builder: (context, snapshot) {
+              final hz = snapshot.data;
+              return Text(
+                hz == null ? '屏幕刷新率' : '屏幕刷新率（本机最高 ${hz.round()}Hz）',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                  color: p.textPrimary,
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 3),
+          Text(
+            mode.description,
+            style: TextStyle(fontSize: 12.5, color: p.textSecondary),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              for (final option in RefreshRateMode.values)
+                _TimerChip(
+                  label: option.label,
+                  selected: option == mode,
+                  onTap: () => ref
+                      .read(settingsProvider.notifier)
+                      .setRefreshRateMode(option),
+                ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

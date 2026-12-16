@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lumen_music/models/music_models.dart';
+import 'package:lumen_music/models/settings_models.dart';
 import 'package:lumen_music/theme/apple_music_theme.dart';
 import 'package:lumen_music/ui/widgets/album_art.dart';
 import 'package:lumen_music/ui/widgets/blurred_artwork.dart';
@@ -73,6 +74,14 @@ void main() {
       await NeteaseNetworkImage.fetchImageBytes('$base/later.jpg');
       expect(held, hasLength(before));
     }, _RealHttpOverrides());
+  });
+
+  test('RefreshRateMode falls back to smart for unknown ids', () {
+    for (final mode in RefreshRateMode.values) {
+      expect(RefreshRateMode.fromId(mode.id), mode);
+    }
+    expect(RefreshRateMode.fromId(null), RefreshRateMode.smart);
+    expect(RefreshRateMode.fromId('nope'), RefreshRateMode.smart);
   });
 
   test('Cover sizes snap to shared buckets', () {

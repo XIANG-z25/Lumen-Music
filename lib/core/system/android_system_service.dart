@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 import '../../models/music_models.dart';
+import '../../models/settings_models.dart';
 import '../audio/local_tag_parser.dart';
 
 class AndroidSystemService {
@@ -267,6 +268,23 @@ class AndroidAudioService {
         'desktopLyricsLocked': desktopLyricsLocked,
       });
     } catch (_) {}
+  }
+
+  Future<void> setRefreshRateMode(RefreshRateMode mode) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('setRefreshRateMode', {'mode': mode.id});
+    } catch (_) {}
+  }
+
+  /// Highest refresh rate the display offers at its current resolution.
+  Future<double?> maxRefreshRate() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      return await _channel.invokeMethod<double>('maxRefreshRate');
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> stopService() async {
