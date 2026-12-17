@@ -47,7 +47,15 @@ class SettingsState {
   final bool enableGlobalHotkeys;
   final Map<ShortcutAction, ShortcutBinding> shortcuts;
   final Duration? sleepTimerRemaining;
+
+  /// The length that was chosen for the running countdown.
+  final int? sleepTimerMinutes;
+
+  /// Waiting for the song that is playing to end.
   final bool sleepAfterCurrentTrack;
+
+  /// When time is up during a song, let it finish first.
+  final bool sleepFinishTrack;
   final SleepTimerAction sleepTimerAction;
   final CloseButtonBehavior closeButtonBehavior;
   final List<String> searchHistory;
@@ -89,7 +97,9 @@ class SettingsState {
     this.enableGlobalHotkeys = true,
     this.shortcuts = const {},
     this.sleepTimerRemaining,
+    this.sleepTimerMinutes,
     this.sleepAfterCurrentTrack = false,
+    this.sleepFinishTrack = false,
     this.sleepTimerAction = SleepTimerAction.pause,
     this.closeButtonBehavior = CloseButtonBehavior.minimizeToTray,
     this.searchHistory = const [],
@@ -130,7 +140,9 @@ class SettingsState {
     Map<ShortcutAction, ShortcutBinding>? shortcuts,
     Duration? sleepTimerRemaining,
     bool clearSleepTimerRemaining = false,
+    int? sleepTimerMinutes,
     bool? sleepAfterCurrentTrack,
+    bool? sleepFinishTrack,
     SleepTimerAction? sleepTimerAction,
     CloseButtonBehavior? closeButtonBehavior,
     List<String>? searchHistory,
@@ -167,8 +179,12 @@ class SettingsState {
       sleepTimerRemaining: clearSleepTimerRemaining
           ? null
           : (sleepTimerRemaining ?? this.sleepTimerRemaining),
+      sleepTimerMinutes: clearSleepTimerRemaining
+          ? null
+          : (sleepTimerMinutes ?? this.sleepTimerMinutes),
       sleepAfterCurrentTrack:
           sleepAfterCurrentTrack ?? this.sleepAfterCurrentTrack,
+      sleepFinishTrack: sleepFinishTrack ?? this.sleepFinishTrack,
       sleepTimerAction: sleepTimerAction ?? this.sleepTimerAction,
       closeButtonBehavior: closeButtonBehavior ?? this.closeButtonBehavior,
       searchHistory: searchHistory ?? this.searchHistory,
@@ -325,6 +341,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
       enableGlobalHotkeys: map['enableGlobalHotkeys'] != false,
       sleepTimerAction:
           SleepTimerAction.fromId(map['sleepTimerAction']?.toString()),
+      sleepFinishTrack: map['sleepFinishTrack'] == true,
       closeButtonBehavior:
           CloseButtonBehavior.fromId(map['closeButtonBehavior']?.toString()),
       searchHistory: parsedHistory,
@@ -391,6 +408,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
       'enableShortcuts': state.enableShortcuts,
       'enableGlobalHotkeys': state.enableGlobalHotkeys,
       'sleepTimerAction': state.sleepTimerAction.id,
+      'sleepFinishTrack': state.sleepFinishTrack,
       'closeButtonBehavior': state.closeButtonBehavior.id,
       'searchHistory': state.searchHistory,
       'desktopLyrics': state.desktopLyrics.toJson(),
@@ -774,12 +792,16 @@ class SettingsNotifier extends Notifier<SettingsState> {
   // Sleep Timer
   // ---------------------------------------------------------------------------
 
-  void startSleepTimer(Duration duration) {
+  void startSleepTimer(Duration duration, {bool announce = true}) {
     _disarmSleepTimer();
+    ref.read(playerProvider.notifier).setStopAtTrackEnd(false);
     state = state.copyWith(
       sleepTimerRemaining: duration,
+      sleepTimerMinutes: duration.inMinutes,
       sleepAfterCurrentTrack: false,
-      statusMessage: '已设置 ${duration.inMinutes} 分钟后${state.sleepTimerAction.label}',
+      statusMessage: announce
+          ? '${formatSleepLength(duration.inMinutes)}后${state.sleepTimerAction.label}'
+          : null,
     );
     _sleepDeadline = DateTime.now().add(duration);
     if (Platform.isAndroid) {
@@ -799,7 +821,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
       if (!AppVisibility.instance.visible.value || left <= Duration.zero) {
         _sleepCountdownTimer = Timer(
           left.isNegative ? Duration.zero : left,
-          () => unawaited(_executeSleepTimerAction()),
+          () => unawaited(_onSleepDeadline()),
         );
         return;
       }
@@ -812,7 +834,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
         return;
       }
       if (rem.inSeconds <= 1) {
-        unawaited(_executeSleepTimerAction());
+        unawaited(_onSleepDeadline());
       } else {
         state = state.copyWith(
           sleepTimerRemaining: Duration(seconds: rem.inSeconds - 1),
@@ -831,6 +853,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
 
   void setSleepAfterCurrentTrack(bool enabled) {
     _disarmSleepTimer();
+    ref.read(playerProvider.notifier).setStopAtTrackEnd(enabled);
     state = state.copyWith(
       clearSleepTimerRemaining: true,
       sleepAfterCurrentTrack: enabled,
@@ -838,6 +861,11 @@ class SettingsNotifier extends Notifier<SettingsState> {
           ? '将在当前歌曲播完后${state.sleepTimerAction.label}'
           : '已取消定时关闭',
     );
+  }
+
+  Future<void> setSleepFinishTrack(bool enabled) async {
+    state = state.copyWith(sleepFinishTrack: enabled);
+    await _persist();
   }
 
   Future<void> setSleepTimerAction(SleepTimerAction action) async {
@@ -858,17 +886,37 @@ class SettingsNotifier extends Notifier<SettingsState> {
     await _persist();
   }
 
-  void cancelSleepTimer() {
+  void cancelSleepTimer({bool announce = true}) {
+    final wasActive = state.hasActiveSleepTimer;
     _disarmSleepTimer();
+    ref.read(playerProvider.notifier).setStopAtTrackEnd(false);
     state = state.copyWith(
       clearSleepTimerRemaining: true,
       sleepAfterCurrentTrack: false,
-      statusMessage: '已取消定时关闭',
+      statusMessage: announce && wasActive ? '已关闭定时' : null,
     );
+  }
+
+  /// Time is up: stop now, or after the song that is playing.
+  Future<void> _onSleepDeadline() async {
+    final player = ref.read(playerProvider);
+    if (state.sleepFinishTrack &&
+        player.isPlaying &&
+        player.currentSong != null) {
+      _disarmSleepTimer();
+      ref.read(playerProvider.notifier).setStopAtTrackEnd(true);
+      state = state.copyWith(
+        clearSleepTimerRemaining: true,
+        sleepAfterCurrentTrack: true,
+      );
+      return;
+    }
+    await _executeSleepTimerAction();
   }
 
   Future<void> _executeSleepTimerAction() async {
     _disarmSleepTimer();
+    ref.read(playerProvider.notifier).setStopAtTrackEnd(false);
     final action = state.sleepTimerAction;
     state = state.copyWith(
       clearSleepTimerRemaining: true,
@@ -943,3 +991,12 @@ class SettingsNotifier extends Notifier<SettingsState> {
 final settingsProvider = NotifierProvider<SettingsNotifier, SettingsState>(
   SettingsNotifier.new,
 );
+
+/// 25 → "25 分钟", 90 → "1 小时 30 分钟".
+String formatSleepLength(int minutes) {
+  final h = minutes ~/ 60;
+  final m = minutes % 60;
+  if (h == 0) return '$m 分钟';
+  if (m == 0) return '$h 小时';
+  return '$h 小时 $m 分钟';
+}

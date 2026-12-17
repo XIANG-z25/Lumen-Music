@@ -1072,6 +1072,7 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
             ref: ref,
             globalPosition: Offset.zero,
             song: song,
+            showSleepTimer: true,
           ),
         ),
       ],

@@ -19,6 +19,7 @@ import '../widgets/desktop_lyrics_customizer.dart';
 import '../widgets/page_back_button.dart';
 import '../widgets/platform_badge.dart';
 import '../widgets/taste_sheet.dart';
+import '../widgets/sleep_timer_sheet.dart';
 import 'login_dialog.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
@@ -1290,200 +1291,79 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }
 }
 
-class _SleepTimerSection extends ConsumerStatefulWidget {
+class _SleepTimerSection extends ConsumerWidget {
   const _SleepTimerSection();
 
   @override
-  ConsumerState<_SleepTimerSection> createState() => _SleepTimerSectionState();
-}
-
-class _SleepTimerSectionState extends ConsumerState<_SleepTimerSection> {
-  final TextEditingController _sleepMinutesController =
-      TextEditingController(text: '20');
-
-  @override
-  void dispose() {
-    _sleepMinutesController.dispose();
-    super.dispose();
-  }
-
-  String _formatCountdown(Duration d) {
-    final hours = d.inHours;
-    final mins = (d.inMinutes % 60).toString().padLeft(2, '0');
-    final secs = (d.inSeconds % 60).toString().padLeft(2, '0');
-    if (hours > 0) return '$hours:$mins:$secs';
-    return '$mins:$secs';
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final p = context.palette;
-    final remaining =
-        ref.watch(settingsProvider.select((s) => s.sleepTimerRemaining));
-    final afterTrack =
-        ref.watch(settingsProvider.select((s) => s.sleepAfterCurrentTrack));
-    final action =
-        ref.watch(settingsProvider.select((s) => s.sleepTimerAction));
-    final hasActive = remaining != null || afterTrack;
+    final action = ref.watch(
+      settingsProvider.select((s) => s.sleepTimerAction),
+    );
 
     return _SettingsSection(
       title: '定时关闭',
-      trailing: hasActive
-          ? TextButton(
-              onPressed: () =>
-                  ref.read(settingsProvider.notifier).cancelSleepTimer(),
-              child: Text(
-                afterTrack
-                    ? '本曲播完后${action.label}（点击取消）'
-                    : '剩余 ${_formatCountdown(remaining!)}（点击取消）',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: p.accent,
-                ),
-              ),
-            )
-          : null,
       children: [
         Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                children: [
-                  _TimerChip(
-                    label: '关闭',
-                    selected: !hasActive,
-                    onTap: () =>
-                        ref.read(settingsProvider.notifier).cancelSleepTimer(),
-                  ),
-                  for (final mins in [15, 30, 45, 60, 90])
-                    _TimerChip(
-                      label: '$mins 分钟',
-                      selected: remaining != null &&
-                          (remaining.inMinutes - mins).abs() <= 1 &&
-                          remaining.inSeconds <= mins * 60,
-                      onTap: () => ref
-                          .read(settingsProvider.notifier)
-                          .startSleepTimer(Duration(minutes: mins)),
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: const SleepTimerPanel(),
+          ),
+        ),
+        Divider(color: p.divider, height: 1),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          // With large text the choices move below the label.
+          child: SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              runSpacing: 10,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Text(
+                    '到点后',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: p.textPrimary,
                     ),
-                  _TimerChip(
-                    label: '播完当前歌曲',
-                    selected: afterTrack,
-                    onTap: () => ref
-                        .read(settingsProvider.notifier)
-                        .setSleepAfterCurrentTrack(true),
                   ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 8,
-                runSpacing: 12,
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        '自定义时长：',
-                        style: TextStyle(fontSize: 13, color: p.textSecondary),
-                      ),
-                      SizedBox(
-                        width: 68,
-                        height: 34,
-                        child: TextField(
-                          controller: _sleepMinutesController,
-                          keyboardType: TextInputType.number,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(fontSize: 13, color: p.textPrimary),
-                          decoration: InputDecoration(
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                            ),
-                            filled: true,
-                            fillColor: p.inputBg,
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(8),
-                              borderSide: BorderSide(color: p.divider),
-                            ),
+                ),
+                CupertinoSlidingSegmentedControl<SleepTimerAction>(
+                  groupValue: action,
+                  backgroundColor: p.windowBg,
+                  thumbColor: p.surfaceElevated,
+                  children: {
+                    for (final act in SleepTimerAction.values)
+                      act: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        child: Text(
+                          act.label,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: p.textPrimary,
                           ),
                         ),
                       ),
-                      const SizedBox(width: 6),
-                      Text(
-                        '分钟',
-                        style: TextStyle(fontSize: 13, color: p.textSecondary),
-                      ),
-                      const SizedBox(width: 10),
-                      FilledButton(
-                        onPressed: () {
-                          final mins = int.tryParse(
-                                _sleepMinutesController.text.trim(),
-                              ) ??
-                              0;
-                          if (mins > 0 && mins <= 720) {
-                            ref
-                                .read(settingsProvider.notifier)
-                                .startSleepTimer(Duration(minutes: mins));
-                          }
-                        },
-                        style: FilledButton.styleFrom(
-                          backgroundColor: p.accent,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 8,
-                          ),
-                        ),
-                        child: const Text('开始计时', style: TextStyle(fontSize: 12.5)),
-                      ),
-                    ],
-                  ),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        '到期动作：',
-                        style: TextStyle(fontSize: 13, color: p.textSecondary),
-                      ),
-                      const SizedBox(width: 6),
-                      CupertinoSlidingSegmentedControl<SleepTimerAction>(
-                        groupValue: action,
-                        backgroundColor: p.windowBg,
-                        thumbColor: p.surfaceElevated,
-                        children: {
-                          for (final act in SleepTimerAction.values)
-                            act: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 5,
-                              ),
-                              child: Text(
-                                act.label,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: p.textPrimary,
-                                ),
-                              ),
-                            ),
-                        },
-                        onValueChanged: (v) {
-                          if (v != null) {
-                            ref
-                                .read(settingsProvider.notifier)
-                                .setSleepTimerAction(v);
-                          }
-                        },
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ],
+                  },
+                  onValueChanged: (v) {
+                    if (v != null) {
+                      ref
+                          .read(settingsProvider.notifier)
+                          .setSleepTimerAction(v);
+                    }
+                  },
+                ),
+              ],
+            ),
           ),
         ),
       ],

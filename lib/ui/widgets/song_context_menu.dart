@@ -16,6 +16,7 @@ import '../../providers/settings_provider.dart';
 import '../../theme/apple_music_theme.dart';
 import '../pages/login_dialog.dart';
 import 'album_art.dart';
+import 'sleep_timer_sheet.dart';
 
 Future<void> showSongContextMenu({
   required BuildContext context,
@@ -27,12 +28,14 @@ Future<void> showSongContextMenu({
   bool isLocalList = false,
   VoidCallback? onRemoveLocal,
   VoidCallback? onRemoveFromCloud,
+  bool showSleepTimer = false,
 }) async {
   if (isMobileUi(context)) {
     await _showMobileSongActionSheet(
       hostContext: context,
       ref: ref,
       song: song,
+      showSleepTimer: showSleepTimer,
       removablePlaylistId: removablePlaylistId,
       removablePlaylist: removablePlaylist,
       isLocalList: isLocalList,
@@ -96,6 +99,7 @@ Future<void> _showMobileSongActionSheet({
   bool isLocalList = false,
   VoidCallback? onRemoveLocal,
   VoidCallback? onRemoveFromCloud,
+  bool showSleepTimer = false,
 }) async {
   final auth = ref.read(authProvider);
   final localNotifier = ref.read(localMusicProvider.notifier);
@@ -193,6 +197,20 @@ Future<void> _showMobileSongActionSheet({
                   ),
                   const SizedBox(height: 12),
                   Divider(color: p.divider, height: 1),
+                  if (showSleepTimer) ...[
+                    _MobileActionTile(
+                      icon: CupertinoIcons.moon_zzz,
+                      label: '定时关闭',
+                      trailing: const _SleepTimerState(),
+                      onTap: () {
+                        Navigator.of(sheetCtx).pop();
+                        if (hostContext.mounted) {
+                          unawaited(showSleepTimerSheet(hostContext));
+                        }
+                      },
+                    ),
+                    Divider(color: p.divider, height: 1),
+                  ],
                   _MobileActionTile(
                     icon: CupertinoIcons.play_fill,
                     label: '立即播放',
@@ -532,6 +550,40 @@ Future<void> _showMobileSongActionSheet({
       );
     },
   );
+}
+
+/// What the sleep timer is doing, at the end of its row in the menu.
+class _SleepTimerState extends ConsumerWidget {
+  const _SleepTimerState();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.palette;
+    final (remaining, waiting) = ref.watch(
+      settingsProvider.select(
+        (s) => (s.sleepTimerRemaining, s.sleepAfterCurrentTrack),
+      ),
+    );
+    final active = remaining != null || waiting;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          remaining != null
+              ? formatSleepCountdown(remaining)
+              : (waiting ? '播完这首' : '未开启'),
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+            color: active ? p.accent : p.textTertiary,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+        const SizedBox(width: 4),
+        Icon(CupertinoIcons.chevron_right, size: 14, color: p.textTertiary),
+      ],
+    );
+  }
 }
 
 class _MobileActionTile extends StatelessWidget {

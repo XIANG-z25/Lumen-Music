@@ -575,7 +575,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
     );
     _subs.add(
       wp.onCompleted.listen((_) {
-        _handleTrackCompleted();
+        handleTrackCompleted();
       }),
     );
   }
@@ -604,7 +604,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
     );
     _subs.add(
       wp.onCompleted.listen((_) {
-        _handleTrackCompleted();
+        handleTrackCompleted();
       }),
     );
   }
@@ -836,7 +836,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
     _subs.add(
       mp.stream.completed.listen((completed) {
         if (completed) {
-          _handleTrackCompleted();
+          handleTrackCompleted();
         }
       }),
     );
@@ -1325,7 +1325,21 @@ class PlayerNotifier extends Notifier<PlayerState> {
     }
   }
 
-  void _handleTrackCompleted() {
+  /// Set by the sleep timer: the song that is playing is the last one.
+  bool _stopAtTrackEnd = false;
+
+  /// Stops when the current song ends instead of going on to the next one.
+  void setStopAtTrackEnd(bool enabled) => _stopAtTrackEnd = enabled;
+
+  @visibleForTesting
+  void handleTrackCompleted() {
+    if (_stopAtTrackEnd) {
+      // Stay on this song, ready to start over, so the queue does not move on.
+      _stopAtTrackEnd = false;
+      unawaited(pausePlayback().then((_) => seek(Duration.zero)));
+      state = state.copyWith(completedCount: state.completedCount + 1);
+      return;
+    }
     state = state.copyWith(completedCount: state.completedCount + 1);
     if (state.repeatMode == PlayRepeatMode.one) {
       seek(Duration.zero);
