@@ -931,7 +931,7 @@ void main() {
 
     expect(find.text('关于与开源'), findsOneWidget);
     expect(find.text('Lumen Music v1.5.0'), findsOneWidget);
-    expect(find.text('https://github.com/lbh66600/Lumen-Music'), findsOneWidget);
+    expect(find.text('https://github.com/XIANG-z25/Lumen-Music'), findsOneWidget);
     expect(find.text('免责声明'), findsOneWidget);
     expect(
       tester.getTopLeft(find.text('免责声明')).dy,

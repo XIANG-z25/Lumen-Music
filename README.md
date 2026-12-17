@@ -1,75 +1,127 @@
 <div align="center">
 
-<img src="assets/images/app_icon.png" alt="Lumen Music Icon" width="88" height="88" />
+<img src="assets/images/app_icon.png" alt="Lumen Music" width="96" height="96" />
 
-# Lumen Music
+# Lumen Music · XIANG-z25 版
 
-**Lumen Music-纯粹听歌 &nbsp; Apple Music 风格的跨平台第三方音乐客户端**
+**把网易云、QQ 音乐、酷狗放进一个好看、顺滑、省电的 Android 播放器**
 
+[![下载](https://img.shields.io/github/v/release/XIANG-z25/Lumen-Music?label=%E4%B8%8B%E8%BD%BD&color=F8566C)](https://github.com/XIANG-z25/Lumen-Music/releases/latest)
+[![Android 7.0+](https://img.shields.io/badge/Android-7.0%2B-3DDC84?logo=android&logoColor=white)](#安装)
 [![Flutter](https://img.shields.io/badge/Flutter-3.x-02569B?logo=flutter&logoColor=white)](https://flutter.dev/)
-[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Android%20%7C%20iOS%20Scaffold-FA243C)](#)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-[简体中文](#简体中文) | [English](#english)
+[简体中文](#亮点) · [English](#english)
+
+<img src="docs/images/hero.jpg" alt="主页、播放页、歌单页和黑胶唱片" />
 
 </div>
 
-> **免责声明 / Disclaimer**：本项目仅用于学习跨平台 UI 与音频播放架构，不存储、不分发任何版权音频文件，所有内容均在用户登录账号后从官方接口实时获取。
+本版基于 [lbh66600/Lumen-Music](https://github.com/lbh66600/Lumen-Music) v1.3.1 独立开发，重做了手机端界面、推荐、后台播放和滑动性能，后续与原版分开更新。
 
----
+## 亮点
 
-## 简体中文
+### 跟着封面变色的界面
 
-### 主要特性
-- **多平台支持与聚合模式**：支持 **网易云音乐 (W)**、**QQ 音乐 (Q)**、**酷狗音乐 (K)** 独立扫码、**内置官网 WebView 登录（支持手机号 + 短信验证码及滑块验证自动提取凭证）** 与 Cookie 登录；默认单平台视图，可一键开启「聚合模式」汇总推荐、榜单、分类搜索、可折叠分平台资料库、最近播放与跨平台歌曲平替加入歌单。
-- **仿 Apple Music 界面**：100% 不透明无残影滑动转场、播放界面歌词精准居中（自适应换行与双语译文高度）、歌单/艺人/搜索页返回保留原滚动位置，以及 Android 端省电磨砂自适应降级，兼顾流畅度与续航表现。
-- **无损音质、播放渠道与双端桌面歌词**：基于 `media_kit` (`libmpv`)，支持 Hi-Res / FLAC 无损音质、音质与音频输出渠道切换（Windows 实时切换扬声器/耳机/蓝牙，Android 联动系统媒体输出面板）、高频精准同步且可校准时间偏移（-5.0s ~ +5.0s）的 Windows/Android 悬浮桌面歌词，以及应用内/通知栏/状态栏实时全局歌词与快捷开关。
-- **发现、云盘与本地管理**：同步三平台官方分类热搜榜与可单删/清空的本地搜索历史；支持网易云与酷狗我的云盘、歌曲下载、本地音乐扫描及自定义 LRU 歌曲缓存上限（500 MB ~ 10 GB / 不限制）。
-- **系统集成优化**：Windows 支持单实例、系统托盘控制与全局快捷键；Android 支持原生 `AudioManager` 音频焦点管理、`MediaSession` 媒体控制、`Notification.Action` / `CustomAction` 歌词开关与小窗适配。
-- **高刷与省电（Android）**：设置页可选「智能 / 最高 / 60Hz」刷新率，智能模式只在触摸与滑动时请求屏幕最高刷新率；熄屏后停止进度、歌词与动画的周期性唤醒，后台播放由原生服务独立推进。
-- **vivo 原子随身听**：按 OriginOS 媒体卡片的协议提供封面、逐行歌词、进度、喜欢、循环模式与播放列表。系统只向固定名单内的包名开放入口，见下方「vivo 原子随身听构建」。
+页面背景、播放页和底部播放条都从当前封面取色，深色和浅色主题各有一套配色，强调色可以自选。
 
-### 未来计划
-- 完善 **iOS** 端正式适配，并探索接入更多音乐平台与插件扩展。
+<img src="docs/images/themes.jpg" alt="深色歌单页、浅色歌单页和外观设置" />
 
-### 关于作者
-- 作者本人不懂任何代码及编程语言，全部由 AI 大人构建。
+### 播放页：方形封面或黑胶唱片
 
-### 快速构建
-```bash
-flutter pub get
-flutter test
-flutter build windows --release   # Windows 桌面端
-flutter build apk --release       # Android 移动端
-cd android && ./gradlew :app:testDebugUnitTest   # Android 原生代码测试
-```
-> 提示：`android/` 默认配置了国内 Gradle / Maven 镜像，海外环境可按需切换回官方源；Windows 源码构建需确保安装 Visual Studio C++ 桌面开发工具与 NuGet CLI（如 `winget install Microsoft.NuGet`）。
+点封面看歌词，左右滑切歌，点进度条中间的音质可以切换。喜欢黑胶的话，在「设置 → 外观与主题」里打开，唱臂会随播放和暂停起落。
 
-### vivo 原子随身听构建
+<p align="center"><img src="docs/images/player.jpg" alt="方形封面播放页和黑胶唱片播放页" width="66%" /></p>
 
-vivo 没有公开原子随身听的接入文档，系统组件 `com.vivo.musicwidgetmix` 只识别内置名单里的包名，`com.lumenmusic.app` 不在其中。自用时可以借用名单内的包名单独构建一个 APK：
+### 待播清单
+
+- 「来自：歌单名」一点就回到那个歌单
+- 右上角把整个清单收藏成自己命名的歌单，或者一键清空
+- 按住 ≡ 拖动排序，点 ✕ 移除，「历史播放」单独一页
+
+<p align="center"><img src="docs/images/queue.jpg" alt="深色和浅色的待播清单" width="66%" /></p>
+
+### 不再单调的推荐
+
+主页按你选的语种和风格轮流混着推荐，同一位歌手在一组里只出现一次，不想听的歌手可以屏蔽。混搭和新歌可以「换一批」，喜欢就「全部收藏」。
+
+<img src="docs/images/discover.jpg" alt="主页、口味选择和新发现" />
+
+### 字体跟随系统
+
+实时跟随系统的字体大小，行高和卡片会一起变化。Android 12 以上还会使用手机自己的系统字体。
+
+<p align="center"><img src="docs/images/font.jpg" alt="标准字号和 1.3 倍字号的对比" width="66%" /></p>
+
+## 还有这些
+
+| | |
+|---|---|
+| **三个平台** | 网易云、QQ 音乐、酷狗各自登录（扫码、官网网页登录或 Cookie），也可以开启聚合模式一起搜索和浏览 |
+| **底部播放条** | 矮胶囊样式，左右滑动切歌；可选显示当前歌词 |
+| **收藏** | 歌单直接收藏到账号；任意列表可整份存进已有或新建的歌单 |
+| **音质与输出** | 支持无损和 Hi-Res，可切换播放设备；实际音质取决于账号权限和歌曲版权 |
+| **歌词** | 逐行滚动、双语翻译、悬浮桌面歌词、时间偏移校准 |
+| **高刷** | 刷新率可选智能、最高或 60 Hz；智能模式只在触摸和滑动时请求高刷新率 |
+| **后台省电** | 熄屏后由原生服务推进播放，停掉界面的进度、歌词和动画刷新 |
+| **曲库管理** | 网易云和酷狗云盘、歌曲下载、本地音乐扫描、可调的缓存上限 |
+
+## 安装
+
+1. 到 [Releases](https://github.com/XIANG-z25/Lumen-Music/releases/latest) 下载 `LumenMusic-*-arm64.apk`
+2. 在手机上打开并允许安装
+
+需要 Android 7.0 以上、64 位（arm64）处理器的手机。
+
+> 本版和原版的签名不同，不能互相覆盖安装。装过原版的话要先卸载，应用内的本地记录会被清除，账号里的歌单不受影响。
+
+**平台支持**：本版的开发和测试都在 Android 上进行。Windows 的代码保留自原版，没有针对这一版测试，也不提供安装包；iOS 只有工程框架。
+
+## vivo 原子随身听
+
+已按 OriginOS 媒体卡片的方式提供封面、逐行歌词、进度、喜欢、循环模式和播放列表。不过系统只对固定名单里的包名开放这个入口，`com.lumenmusic.app` 不在名单里，所以 **Releases 里的安装包不会出现在原子随身听中**。
+
+自用时可以借用名单内的包名，自己构建一个：
 
 ```bash
 flutter build apk --release --target-platform android-arm64 --split-per-abi \
   --android-project-arg=vivoPackage=com.apple.android.music
 ```
 
-这样构建的 APK 不能与同包名的正版应用共存，也不应对外分发。不传 `vivoPackage` 时包名保持 `com.lumenmusic.app`。
+这样的安装包不能与同包名的正版应用共存，请只在自己的手机上用，不要分发。应用里的「设置 → 推荐与通知 → 通知栏播放控件」可以避免通知栏和原子随身听重复显示。
+
+## 自己构建
+
+```bash
+flutter pub get
+flutter test
+flutter build apk --release --target-platform android-arm64 --split-per-abi
+cd android && ./gradlew :app:testDebugUnitTest   # 原生代码测试
+```
+
+`android/` 默认使用国内的 Gradle 和 Maven 镜像，海外环境可以换回官方源。
+
+## 致谢与许可
+
+- 原项目：[lbh66600/Lumen-Music](https://github.com/lbh66600/Lumen-Music)，感谢原作者的工作
+- 播放内核：[media_kit](https://github.com/media-kit/media-kit)（libmpv）
+- 以 [MIT License](LICENSE) 发布
+
+**免责声明**：本项目仅用于学习跨平台界面与音频播放技术，与网易云音乐、QQ 音乐、酷狗音乐、Apple 和 vivo 没有任何关联。应用不存储、不分发音频文件，内容由用户登录自己的账号后从各平台接口获取。截图中的专辑封面版权归各自权利人所有。请支持正版音乐，不要用于商业用途。
 
 ---
 
 ## English
 
-**Lumen Music** is an open-source, Apple Music-inspired cross-platform third-party music client supporting **NetEase Cloud Music (`W`)**, **QQ Music (`Q`)**, and **Kugou Music (`K`)**, built with Flutter for **Windows** and **Android** (with iOS project scaffolding included).
+An Android music player for **NetEase Cloud Music**, **QQ Music** and **Kugou**, independently developed from [lbh66600/Lumen-Music](https://github.com/lbh66600/Lumen-Music) v1.3.1. The interface is in Chinese.
 
-- **Multi-Platform & Aggregation Mode**: Independent QR, **embedded official WebView login (supporting phone number + SMS + CAPTCHA sliders with automatic credential extraction)**, and Cookie login for NetEase, QQ Music, and Kugou; single-platform mode by default with optional Aggregation Mode featuring collapsible categorized libraries, platform/category filters, and cross-platform track matching.
-- **Refined Apple Music-Inspired UI**: Smooth opaque directional transitions, exact variable-height active lyric viewport centering, automatic scroll-offset restoration, customizable themes, and adaptive frosted blur fallback for Android battery saving.
-- **Lossless Playback, Audio Routing & Desktop Lyrics**: Powered by `media_kit` (`libmpv`) with Hi-Res / FLAC playback, playback output channel selection (live WASAPI device switching on Windows + Android system output routing), customizable Windows & Android floating desktop lyrics with high-frequency progress sync and manual time-offset calibration, and global status-bar/notification live lyrics with quick toggle controls.
-- **Discovery, Cloud & Local Library**: Categorized official hot searches across platforms, manageable local search history, NetEase & Kugou Cloud Drive support, downloads, local audio scanning, and user-configurable LRU audio cache limits.
-- **Native System Integration**: Windows single-instance, tray residency, and global hotkeys; Android `AudioFocus` management, `MediaSession` controls, notification custom actions, and split-screen/small-window layouts.
-- **Roadmap**: Potential future support for full **iOS** release and additional music platforms.
-- **About the Author**: The author does not know any code or programming languages; this entire project was built by AI.
+- **Colours from the cover** on every page, in dark and light themes
+- **Player** with a square cover or a turning record, and a slim bar that is swiped to change songs
+- **Queue** that links back to the playlist, can be saved under your own name, sorted and cleared
+- **Recommendations** mixed from the languages and genres you pick, with artists you can mute
+- **System font size** followed while the app is open, and the phone's own font on Android 12+
+- **Smooth and frugal**: high refresh rate only while you touch the screen, native background playback with the screen off
 
-## 📄 License
+Download the APK from [Releases](https://github.com/XIANG-z25/Lumen-Music/releases/latest) (Android 7.0+, arm64). It is signed with a different key than the original app, so uninstall that one first. Windows code is kept from the original but untested here.
 
-[MIT License](LICENSE)
+Released under the [MIT License](LICENSE). Not affiliated with any of the music platforms, Apple or vivo. For learning purposes only.

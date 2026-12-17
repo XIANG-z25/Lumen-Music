@@ -29,7 +29,7 @@ class SettingsPage extends ConsumerStatefulWidget {
 }
 
 class _SettingsPageState extends ConsumerState<SettingsPage> {
-  static const String _githubUrl = 'https://github.com/lbh66600/Lumen-Music';
+  static const String _githubUrl = 'https://github.com/XIANG-z25/Lumen-Music';
   static const String _appVersion = 'v1.5.0';
 
   final TextEditingController _hexColorController = TextEditingController();
@@ -1123,7 +1123,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '仿 Apple Music 风格的跨平台第三方音乐客户端 · MIT License',
+                        '第三方音乐客户端 · 基于 lbh66600/Lumen-Music · MIT License',
                         style: TextStyle(
                           fontSize: 12,
                           color: p.textSecondary,
