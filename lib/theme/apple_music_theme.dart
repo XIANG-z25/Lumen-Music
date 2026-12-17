@@ -2,12 +2,15 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../core/system/system_fonts.dart';
 
 /// Backward-compatible static fallback constants while migrating to [ThemePalette].
 class AppleMusicColors {
   AppleMusicColors._();
 
-  static const Color accent = Color(0xFFFA243C);
+  static const Color accent = Color(0xFFF8566C);
   static const Color accentSoft = Color(0xFFFF375F);
 
   static const Color windowBg = Color(0xFF1A1A1C);
@@ -60,8 +63,62 @@ class ThemePalette extends ThemeExtension<ThemePalette> {
     required this.inputBg,
   });
 
+  static final bool _isPhone = Platform.isAndroid || Platform.isIOS;
+
+  /// Neighbour of [accent] on the colour wheel, for gradients.
+  Color get accentShift {
+    final hsl = HSLColor.fromColor(accent);
+    return hsl
+        .withHue((hsl.hue + 28) % 360)
+        .withLightness((hsl.lightness + 0.03).clamp(0.0, 0.72))
+        .toColor();
+  }
+
+  /// Fill of the one main action on a page.
+  LinearGradient get accentGradient => LinearGradient(
+        begin: Alignment.centerLeft,
+        end: Alignment.centerRight,
+        colors: [accent, accentShift],
+      );
+
+  /// Edge of filled boxes. On phones the fill alone sets them apart.
+  Color get outline => _isPhone ? const Color(0x00000000) : divider;
+
+  /// Floating bars above scrolling content. Almost opaque instead of blurred,
+  /// see `AdaptiveFrostedBlur.persistent`.
+  Color get barBg =>
+      isDark ? const Color(0xF51D1B24) : const Color(0xF7FFFFFF);
+
+  /// Hairline that lifts a floating bar off the page behind it.
+  Color get barEdge =>
+      isDark ? const Color(0x1FFFFFFF) : const Color(0x14191727);
+
+  /// Dialogs and short messages, with white text in both themes.
+  static const Color ink = Color(0xFF282531);
+
   factory ThemePalette.dark(Color accent) {
     final soft = Color.lerp(accent, Colors.white, 0.16)!;
+    if (Platform.isAndroid || Platform.isIOS) {
+      // Black pixels of an OLED screen are off and use no power.
+      return ThemePalette(
+        isDark: true,
+        accent: accent,
+        accentSoft: soft,
+        windowBg: const Color(0xFF000000),
+        sidebarBg: const Color(0xFF15141A),
+        topBarBg: const Color(0xFF1D1B24),
+        surfaceCard: const Color(0xFF17161D),
+        surfaceElevated: const Color(0xFF272530),
+        lcdBg: const Color(0xFF17161D),
+        textPrimary: const Color(0xFFF7F5FA),
+        textSecondary: const Color(0xFFA5A1B0),
+        textTertiary: const Color(0xFF737080),
+        divider: const Color(0x14FFFFFF),
+        hoverBg: const Color(0x14FFFFFF),
+        zebraBg: const Color(0x00000000),
+        inputBg: const Color(0xFF17161D),
+      );
+    }
     return ThemePalette(
       isDark: true,
       accent: accent,
@@ -84,6 +141,26 @@ class ThemePalette extends ThemeExtension<ThemePalette> {
 
   factory ThemePalette.light(Color accent) {
     final soft = Color.lerp(accent, Colors.white, 0.18)!;
+    if (Platform.isAndroid || Platform.isIOS) {
+      return ThemePalette(
+        isDark: false,
+        accent: accent,
+        accentSoft: soft,
+        windowBg: const Color(0xFFF7F6FA),
+        sidebarBg: const Color(0xFFFFFFFF),
+        topBarBg: const Color(0xFFFFFFFF),
+        surfaceCard: const Color(0xFFFFFFFF),
+        surfaceElevated: const Color(0xFFEAE8F0),
+        lcdBg: const Color(0xFFFFFFFF),
+        textPrimary: const Color(0xFF19171F),
+        textSecondary: const Color(0xFF6A6676),
+        textTertiary: const Color(0xFF9B97A7),
+        divider: const Color(0x12191727),
+        hoverBg: const Color(0x0D191727),
+        zebraBg: const Color(0x00000000),
+        inputBg: const Color(0xFFFFFFFF),
+      );
+    }
     return ThemePalette(
       isDark: false,
       accent: accent,
@@ -176,6 +253,26 @@ extension ThemePaletteContext on BuildContext {
 class AppleMusicTheme {
   AppleMusicTheme._();
 
+  /// Bars that let the page show through, with icons readable on [background].
+  static SystemUiOverlayStyle systemBars(Brightness background) {
+    final icons =
+        background == Brightness.dark ? Brightness.light : Brightness.dark;
+    return SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: icons,
+      statusBarBrightness: background,
+      systemNavigationBarIconBrightness: icons,
+    );
+  }
+
+  static ChipThemeData _chipTheme(ThemePalette p) => ChipThemeData(
+        backgroundColor: p.textPrimary.withValues(alpha: p.isDark ? 0.10 : 0.06),
+        selectedColor: p.accent,
+        showCheckmark: false,
+        side: BorderSide.none,
+        shape: const StadiumBorder(),
+      );
+
   static ThemeData dark({Color accent = AppleMusicColors.accent}) {
     final p = ThemePalette.dark(accent);
     return ThemeData(
@@ -189,17 +286,20 @@ class AppleMusicTheme {
         onPrimary: Colors.white,
         onSurface: p.textPrimary,
       ),
+      fontFamily: Platform.isAndroid ? SystemFonts.latin : null,
       fontFamilyFallback: const [
+        SystemFonts.chinese,
         'SF Pro Display',
         'PingFang SC',
         'Microsoft YaHei UI',
         'Segoe UI',
       ],
       dividerColor: p.divider,
+      chipTheme: _chipTheme(p),
       tooltipTheme: TooltipThemeData(
         decoration: BoxDecoration(
-          color: p.accent,
-          borderRadius: BorderRadius.circular(6),
+          color: ThemePalette.ink,
+          borderRadius: BorderRadius.circular(8),
         ),
         textStyle: const TextStyle(
           color: Colors.white,
@@ -232,17 +332,20 @@ class AppleMusicTheme {
         onPrimary: Colors.white,
         onSurface: p.textPrimary,
       ),
+      fontFamily: Platform.isAndroid ? SystemFonts.latin : null,
       fontFamilyFallback: const [
+        SystemFonts.chinese,
         'SF Pro Display',
         'PingFang SC',
         'Microsoft YaHei UI',
         'Segoe UI',
       ],
       dividerColor: p.divider,
+      chipTheme: _chipTheme(p),
       tooltipTheme: TooltipThemeData(
         decoration: BoxDecoration(
-          color: p.accent,
-          borderRadius: BorderRadius.circular(6),
+          color: ThemePalette.ink,
+          borderRadius: BorderRadius.circular(8),
         ),
         textStyle: const TextStyle(
           color: Colors.white,
@@ -270,6 +373,10 @@ String formatDuration(Duration d) {
   return '$minutes:$seconds';
 }
 
+/// Room at the end of a page on phones, so that its last row can be scrolled
+/// clear of the floating player and tab bar.
+const double kMobileBarsExtent = 172;
+
 bool isMobileUi(BuildContext context) {
   return Platform.isAndroid ||
       Platform.isIOS ||
@@ -283,13 +390,13 @@ double responsiveHorizontalPadding(BuildContext context) {
 double responsiveGridCardWidth(
   double availableWidth, {
   double desktopWidth = 178,
-  double mobileSpacing = 10,
+  double mobileSpacing = 14,
 }) {
   if (availableWidth < 600) {
-    final columns = availableWidth >= 310 ? 3 : 2;
+    final columns = availableWidth >= 480 ? 3 : 2;
     return ((availableWidth - mobileSpacing * (columns - 1)) / columns)
         .floorToDouble()
-        .clamp(86.0, 182.0);
+        .clamp(86.0, 232.0);
   }
   return desktopWidth;
 }
@@ -299,8 +406,8 @@ double responsiveHorizontalCardWidth(
   required bool isMobile,
   required double desktopWidth,
   double leftInset = 16.0,
-  double mobileSpacing = 10.0,
-  double visibleCount = 3.65,
+  double mobileSpacing = 12.0,
+  double visibleCount = 2.25,
 }) {
   if (!isMobile) return desktopWidth;
   final usable = math.max(0.0, shelfWidth - leftInset);
@@ -309,7 +416,6 @@ double responsiveHorizontalCardWidth(
 }
 
 void showAppToast(BuildContext context, String message) {
-  final p = context.palette;
   final messenger = ScaffoldMessenger.maybeOf(context);
   if (messenger == null) return;
   messenger
@@ -324,10 +430,15 @@ void showAppToast(BuildContext context, String message) {
             fontWeight: FontWeight.w500,
           ),
         ),
-        backgroundColor: p.accent,
+        backgroundColor: ThemePalette.ink,
+        elevation: 4,
         behavior: SnackBarBehavior.floating,
+        // Clear of the player and the tab bar.
+        margin: isMobileUi(context)
+            ? const EdgeInsets.fromLTRB(20, 0, 20, kMobileBarsExtent - 12)
+            : null,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(14),
         ),
         duration: const Duration(seconds: 2),
       ),

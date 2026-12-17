@@ -362,16 +362,37 @@ class NeteaseClient {
         .toList();
   }
 
-  Future<List<SongItem>> getPersonalizedNewSongs({int limit = 12}) async {
-    final res = await _weapiPost('/weapi/personalized/newsong', {
-      'type': 'recommend',
-      'limit': limit,
+  /// Newly released songs of one [area]: 7 Chinese, 96 Western, 8 Japanese,
+  /// 16 Korean.
+  Future<List<SongItem>> getNewSongsByArea(int area) async {
+    final res = await _weapiPost('/weapi/v1/discovery/new/songs', {
+      'areaId': area,
+      'total': true,
     });
-    final list = res['result'] as List<dynamic>? ?? const [];
-    return list.whereType<Map<String, dynamic>>().map((item) {
-      final songMap = item['song'] as Map<String, dynamic>? ?? item;
-      return SongItem.fromJson(songMap);
-    }).toList();
+    final list = res['data'] as List<dynamic>? ?? const [];
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(SongItem.fromJson)
+        .toList();
+  }
+
+  /// Popular playlists of a category such as `欧美` or `爵士`.
+  Future<List<PlaylistItem>> getCategoryPlaylists(
+    String category, {
+    int limit = 30,
+  }) async {
+    final res = await _weapiPost('/weapi/playlist/list', {
+      'cat': category,
+      'order': 'hot',
+      'limit': limit,
+      'offset': 0,
+      'total': true,
+    });
+    final list = res['playlists'] as List<dynamic>? ?? const [];
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(PlaylistItem.fromJson)
+        .toList();
   }
 
   Future<List<PlaylistItem>> getTopLists() async {
@@ -542,9 +563,18 @@ class NeteaseClient {
             'c': jsonEncode(chunk.map((id) => {'id': id}).toList()),
           });
           final songs = res['songs'] as List<dynamic>? ?? const [];
+          // Other answers have these inside of each song.
+          final privileges = {
+            for (final item in res['privileges'] as List<dynamic>? ?? const [])
+              if (item is Map) item['id']: item,
+          };
           return songs
               .whereType<Map<String, dynamic>>()
-              .map(SongItem.fromJson)
+              .map(
+                (song) => SongItem.fromJson(
+                  {'privilege': privileges[song['id']], ...song},
+                ),
+              )
               .toList();
         }),
       );
@@ -618,6 +648,26 @@ class NeteaseClient {
       if (code == 502 && add) {
         return (ok: true, error: '歌单中已包含该歌曲');
       }
+      final msg = res['message']?.toString() ?? res['msg']?.toString();
+      return (ok: false, error: msg?.isNotEmpty == true ? msg : '操作失败 ($code)');
+    } catch (e) {
+      return (ok: false, error: '网络请求失败: $e');
+    }
+  }
+
+  /// Adds somebody else's playlist to the account, or takes it off again.
+  Future<({bool ok, String? error})> setPlaylistSaved(
+    int playlistId, {
+    required bool saved,
+  }) async {
+    try {
+      final res = await _weapiPost(
+        '/weapi/playlist/${saved ? 'subscribe' : 'unsubscribe'}',
+        {'id': playlistId},
+      );
+      final code = (res['code'] as num?)?.toInt() ?? 0;
+      // 501: it already is the way we want it.
+      if (code == 200 || code == 501) return (ok: true, error: null);
       final msg = res['message']?.toString() ?? res['msg']?.toString();
       return (ok: false, error: msg?.isNotEmpty == true ? msg : '操作失败 ($code)');
     } catch (e) {
@@ -768,129 +818,92 @@ class NeteaseClient {
   // Search
   // ---------------------------------------------------------------------------
 
-  Future<List<SongItem>> searchSongs(String keywords, {int limit = 30}) async {
-    if (keywords.trim().isEmpty) return [];
-    var res = await _weapiPost('/weapi/cloudsearch/get/web', {
-      's': keywords.trim(),
-      'type': 1,
-      'limit': limit,
-      'offset': 0,
-      'total': true,
-    });
-    var result = res['result'] as Map<String, dynamic>?;
-    var rawSongs = result?['songs'] as List<dynamic>? ?? const [];
-    var songs = <SongItem>[];
-    if (rawSongs.isEmpty) {
-      res = await _weapiPost('/weapi/search/get', {
-        's': keywords.trim(),
-        'type': 1,
-        'limit': limit,
-        'offset': 0,
-      });
-      result = res['result'] as Map<String, dynamic>?;
-      rawSongs = result?['songs'] as List<dynamic>? ?? const [];
-      final ids = rawSongs
-          .whereType<Map<String, dynamic>>()
-          .map((e) => (e['id'] as num?)?.toInt())
-          .whereType<int>()
-          .toList();
-      if (ids.isNotEmpty) {
-        songs = await getSongsDetail(ids);
+  /// `/weapi/search/get` is left out on purpose: without a login it answers
+  /// with songs that have nothing to do with the keywords.
+  static const _searchPaths = [
+    '/weapi/cloudsearch/pc',
+    '/weapi/cloudsearch/get/web',
+  ];
+
+  Future<List<T>> _search<T>(
+    String keywords, {
+    required int type,
+    required String field,
+    required int limit,
+    required T Function(Map<String, dynamic>) parse,
+  }) async {
+    final trimmed = keywords.trim();
+    if (trimmed.isEmpty) return [];
+    Object? error;
+    for (final path in _searchPaths) {
+      try {
+        final res = await _weapiPost(path, {
+          's': trimmed,
+          'type': type,
+          'limit': limit,
+          'offset': 0,
+          'total': true,
+        });
+        final result = res['result'];
+        final items = result is Map<String, dynamic> ? result[field] : null;
+        if (items is List && items.isNotEmpty) {
+          return items.whereType<Map<String, dynamic>>().map(parse).toList();
+        }
+      } catch (e) {
+        error = e;
       }
-    } else {
-      songs = rawSongs
-          .whereType<Map<String, dynamic>>()
-          .map(SongItem.fromJson)
-          .toList();
     }
-    return songs;
+    if (error != null) throw error;
+    return [];
   }
+
+  Future<List<SongItem>> searchSongs(String keywords, {int limit = 30}) =>
+      _search(
+        keywords,
+        type: 1,
+        field: 'songs',
+        limit: limit,
+        parse: SongItem.fromJson,
+      );
 
   Future<List<PlaylistItem>> searchPlaylists(
     String keywords, {
     int limit = 16,
-  }) async {
-    if (keywords.trim().isEmpty) return [];
-    var res = await _weapiPost('/weapi/cloudsearch/get/web', {
-      's': keywords.trim(),
-      'type': 1000,
-      'limit': limit,
-      'offset': 0,
-      'total': true,
-    });
-    var result = res['result'] as Map<String, dynamic>?;
-    var playlists = (result?['playlists'] as List<dynamic>? ?? const [])
-        .whereType<Map<String, dynamic>>()
-        .map(PlaylistItem.fromJson)
-        .toList();
-    if (playlists.isEmpty || playlists.every((p) => p.coverImgUrl.isEmpty)) {
-      res = await _weapiPost('/weapi/search/get', {
-        's': keywords.trim(),
-        'type': 1000,
-        'limit': limit,
-        'offset': 0,
-      });
-      result = res['result'] as Map<String, dynamic>?;
-      playlists = (result?['playlists'] as List<dynamic>? ?? const [])
-          .whereType<Map<String, dynamic>>()
-          .map(PlaylistItem.fromJson)
-          .toList();
-    }
-    return playlists;
-  }
+  }) =>
+      _search(
+        keywords,
+        type: 1000,
+        field: 'playlists',
+        limit: limit,
+        parse: PlaylistItem.fromJson,
+      );
 
   Future<List<ArtistItem>> searchArtists(
     String keywords, {
     int limit = 15,
   }) async {
-    final trimmed = keywords.trim();
-    if (trimmed.isEmpty) return [];
-    for (final path in ['/weapi/search/get', '/weapi/cloudsearch/get/web']) {
-      try {
-        final res = await _weapiPost(path, {
-          's': trimmed,
-          'type': 100,
-          'limit': limit,
-          'offset': 0,
-          'total': true,
-        });
-        final result = res['result'] as Map<String, dynamic>?;
-        final list = (result?['artists'] as List<dynamic>? ?? const [])
-            .whereType<Map<String, dynamic>>()
-            .map(ArtistItem.fromJson)
-            .where((a) => a.id > 0)
-            .toList();
-        if (list.isNotEmpty) return list;
-      } catch (_) {}
-    }
-    return [];
+    final artists = await _search(
+      keywords,
+      type: 100,
+      field: 'artists',
+      limit: limit,
+      parse: ArtistItem.fromJson,
+    );
+    return artists.where((a) => a.id > 0).toList();
   }
 
   Future<List<AlbumItem>> searchAlbums(
     String keywords, {
     int limit = 16,
   }) async {
-    final trimmed = keywords.trim();
-    if (trimmed.isEmpty) return [];
-    for (final path in ['/weapi/search/get', '/weapi/cloudsearch/get/web']) {
-      try {
-        final res = await _weapiPost(path, {
-          's': trimmed,
-          'type': 10,
-          'limit': limit,
-          'offset': 0,
-          'total': true,
-        });
-        final result = res['result'] as Map<String, dynamic>?;
-        final list = (result?['albums'] as List<dynamic>? ?? const [])
-            .whereType<Map<String, dynamic>>()
-            .map(AlbumItem.fromJson)
-            .where((a) => a.id > 0)
-            .toList();
-        if (list.isNotEmpty) return list;
-      } catch (_) {}
-    }
-    return [];
+    final albums = await _search(
+      keywords,
+      type: 10,
+      field: 'albums',
+      limit: limit,
+      parse: AlbumItem.fromJson,
+    );
+    return albums.where((a) => a.id > 0).toList();
   }
 
   Future<List<HotSearchItem>> getHotSearches() async {

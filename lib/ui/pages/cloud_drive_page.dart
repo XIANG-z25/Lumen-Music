@@ -11,6 +11,7 @@ import '../../providers/navigation_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../theme/apple_music_theme.dart';
+import '../widgets/page_back_button.dart';
 import '../widgets/platform_badge.dart';
 import '../widgets/route_scroll_scope.dart';
 import '../widgets/song_context_menu.dart';
@@ -63,7 +64,7 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogCtx) => AlertDialog(
-        backgroundColor: p.accent,
+        backgroundColor: ThemePalette.ink,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         title: const Text(
           '从云盘移除歌曲',
@@ -82,8 +83,8 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
           FilledButton(
             onPressed: () => Navigator.of(dialogCtx).pop(true),
             style: FilledButton.styleFrom(
-              backgroundColor: Colors.white,
-              foregroundColor: p.accent,
+              backgroundColor: p.accent,
+              foregroundColor: Colors.white,
             ),
             child: const Text(
               '确认移除',
@@ -171,27 +172,7 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (canGoBack)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: () =>
-                          ref.read(navigationProvider.notifier).goBack(),
-                      icon: Icon(
-                        CupertinoIcons.chevron_back,
-                        size: 16,
-                        color: p.accent,
-                      ),
-                      label: Text(
-                        '返回',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
-                          color: p.accent,
-                        ),
-                      ),
-                    ),
-                  ),
+                const PageBackButton(),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
@@ -469,7 +450,7 @@ class _CloudDrivePageState extends ConsumerState<CloudDrivePage> {
               hPad,
               0,
               hPad,
-              isMobile ? 136 : 48,
+              isMobile ? kMobileBarsExtent : 48,
             ),
             sliver: SongSliverList(
               itemCount: filteredItems.length,
@@ -537,7 +518,7 @@ class _CloudStorageCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: p.surfaceCard,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: p.divider),
+        border: Border.all(color: p.outline),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

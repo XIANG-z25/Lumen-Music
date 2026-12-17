@@ -4,8 +4,11 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lumen_music/core/audio/playback_clock.dart';
 import 'package:lumen_music/models/music_models.dart';
 import 'package:lumen_music/models/settings_models.dart';
+import 'package:lumen_music/providers/android_now_playing_bridge.dart';
+import 'package:lumen_music/providers/player_provider.dart';
 import 'package:lumen_music/theme/apple_music_theme.dart';
 import 'package:lumen_music/ui/widgets/album_art.dart';
 import 'package:lumen_music/ui/widgets/blurred_artwork.dart';
@@ -76,12 +79,62 @@ void main() {
     }, _RealHttpOverrides());
   });
 
+  test('PlaybackClock extrapolates only while running', () {
+    var now = Duration.zero;
+    final clock = PlaybackClock(now: () => now);
+
+    clock.sync(const Duration(seconds: 10));
+    now += const Duration(seconds: 5);
+    expect(clock.position, const Duration(seconds: 10));
+
+    clock.setRunning(true);
+    now += const Duration(seconds: 3);
+    expect(clock.position, const Duration(seconds: 13));
+
+    clock.sync(const Duration(seconds: 60));
+    now += const Duration(seconds: 1);
+    expect(clock.position, const Duration(seconds: 61));
+
+    clock.setRunning(false);
+    now += const Duration(minutes: 1);
+    expect(clock.position, const Duration(seconds: 61));
+  });
+
   test('RefreshRateMode falls back to smart for unknown ids', () {
     for (final mode in RefreshRateMode.values) {
       expect(RefreshRateMode.fromId(mode.id), mode);
     }
     expect(RefreshRateMode.fromId(null), RefreshRateMode.smart);
     expect(RefreshRateMode.fromId('nope'), RefreshRateMode.smart);
+  });
+
+  test('Lyric timeline and loop mode are encoded for the Android service', () {
+    final timeline = encodeLyricTimeline(const [
+      LyricLine(
+        timestamp: Duration(milliseconds: 1200),
+        endTimestamp: Duration(milliseconds: 2500),
+        text: 'one',
+        translation: ' 一 ',
+      ),
+      LyricLine(timestamp: Duration(seconds: 3), text: 'two'),
+    ]);
+    expect(timeline['starts'], [1200, 3000]);
+    expect(timeline['ends'], [2500, -1]);
+    expect(timeline['texts'], ['one', 'two']);
+    expect(timeline['translations'], ['一', '']);
+
+    const player = PlayerState();
+    expect(SystemLoopMode.of(player), SystemLoopMode.list);
+    expect(
+      SystemLoopMode.of(player.copyWith(repeatMode: PlayRepeatMode.one)),
+      SystemLoopMode.single,
+    );
+    expect(
+      SystemLoopMode.of(player.copyWith(isShuffled: true)),
+      SystemLoopMode.shuffle,
+    );
+    expect(SystemLoopMode.fromCode(2), SystemLoopMode.single);
+    expect(SystemLoopMode.fromCode(9), isNull);
   });
 
   test('Cover sizes snap to shared buckets', () {
@@ -153,7 +206,7 @@ void main() {
 
     // Jumping deep into the list must not build everything in between.
     built.clear();
-    controller.jumpTo(58.0 * 4000);
+    controller.jumpTo(66.0 * 4000);
     await tester.pump();
     expect(built.length, lessThan(40));
     expect(built, contains(4005));

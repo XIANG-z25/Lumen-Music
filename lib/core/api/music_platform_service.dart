@@ -168,6 +168,17 @@ class MusicPlatformService {
         MusicPlatform.kugou => kugou.searchSongs(query, limit: limit),
       };
 
+  Future<List<PlaylistItem>> searchPlaylists(
+    MusicPlatform platform,
+    String query, {
+    int limit = 30,
+  }) =>
+      switch (platform) {
+        MusicPlatform.netease => netease.searchPlaylists(query, limit: limit),
+        MusicPlatform.qq => qq.searchPlaylists(query, limit: limit),
+        MusicPlatform.kugou => kugou.searchPlaylists(query, limit: limit),
+      };
+
   Future<SongUrlInfo?> getSongUrlInfo(
     SongItem song, {
     AudioQuality quality = AudioQuality.lossless,

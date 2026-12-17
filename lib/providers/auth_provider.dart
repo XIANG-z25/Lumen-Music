@@ -4,6 +4,7 @@ import '../core/api/kugou_client.dart';
 import '../core/api/music_platform_service.dart';
 import '../core/api/netease_client.dart';
 import '../core/api/qq_music_client.dart';
+import '../core/library/song_batch.dart';
 import '../models/music_models.dart';
 import 'settings_provider.dart';
 
@@ -157,6 +158,14 @@ class AuthState {
       _primarySession?.subscribedPlaylists ?? const [];
 
   PlaylistItem? get favoritePlaylist => _primarySession?.favoritePlaylist;
+
+  bool isPlaylistSaved(MediaTarget target) => subscribedPlaylistsFor(
+        target.platform,
+      ).any((item) => item.id == target.id);
+
+  bool isOwnPlaylist(MediaTarget target) =>
+      target.isLikedPlaylist ||
+      createdPlaylistsFor(target.platform).any((item) => item.id == target.id);
 
   bool isSongLiked(SongItem song) {
     final session = sessions[song.platform];
@@ -575,28 +584,7 @@ class AuthNotifier extends Notifier<AuthState> {
       substituteLabel = '${matched.name} - ${matched.artistNames}';
     }
 
-    late final ({bool ok, String? error}) res;
-    switch (targetPlatform) {
-      case MusicPlatform.netease:
-        res = await _netease.manipulatePlaylistTracks(
-          playlistId: targetPlaylist.id,
-          songIds: [trackToAdd.id],
-          add: true,
-        );
-      case MusicPlatform.qq:
-        res = await _qq.manipulatePlaylistTracks(
-          playlist: targetPlaylist,
-          song: trackToAdd,
-          add: true,
-        );
-      case MusicPlatform.kugou:
-        res = await _kugou.manipulatePlaylistTracks(
-          playlist: targetPlaylist,
-          song: trackToAdd,
-          add: true,
-        );
-    }
-
+    final res = await _addTracks(targetPlaylist, [trackToAdd]);
     if (!res.ok) {
       return (ok: false, message: res.error ?? '添加失败');
     }
@@ -613,6 +601,140 @@ class AuthNotifier extends Notifier<AuthState> {
       ok: true,
       message: res.error ?? '已添加到歌单「${targetPlaylist.name}」',
     );
+  }
+
+  /// All [songs] have to be from the platform of [playlist].
+  Future<({bool ok, String? error})> _addTracks(
+    PlaylistItem playlist,
+    List<SongItem> songs,
+  ) =>
+      switch (playlist.platform) {
+        MusicPlatform.netease => _netease.manipulatePlaylistTracks(
+            playlistId: playlist.id,
+            songIds: [for (final song in songs) song.id],
+            add: true,
+          ),
+        MusicPlatform.qq => _qq.manipulatePlaylistTracks(
+            playlist: playlist,
+            songs: songs,
+            add: true,
+          ),
+        MusicPlatform.kugou => _kugou.manipulatePlaylistTracks(
+            playlist: playlist,
+            songs: songs,
+            add: true,
+          ),
+      };
+
+  /// Adds all [songs] that [playlist] does not have yet, keeping their order.
+  /// Songs from other platforms are replaced with the same song on this one.
+  Future<({bool ok, String message})> addSongsToPlaylistItem(
+    PlaylistItem playlist,
+    List<SongItem> songs, {
+    bool isNew = false,
+  }) async {
+    final platform = playlist.platform;
+    if (!state.isPlatformLoggedIn(platform)) {
+      return (ok: false, message: '请先登录${platform.label}账号');
+    }
+    var known = const <String>{};
+    if (!isNew) {
+      try {
+        final detail =
+            await _platformService.getPlaylistDetail(playlist.toTarget());
+        known = {for (final song in detail.tracks) song.uniqueKey};
+      } catch (_) {
+        // The platform itself also refuses songs it already has.
+      }
+    }
+
+    final batch = await collectForPlatform(
+      songs,
+      platform,
+      known: known,
+      findSubstitute: _platformService.findSubstituteSong,
+    );
+    final name = playlist.name;
+    if (batch.songs.isEmpty) {
+      return batch.missing == 0
+          ? (ok: true, message: '「$name」里已经有这些歌了')
+          : (ok: false, message: '在${platform.label}没有找到这些歌');
+    }
+
+    // NetEase puts every song above the ones before it, so the last goes first.
+    final ordered = platform == MusicPlatform.netease
+        ? batch.songs.reversed.toList()
+        : batch.songs;
+    var added = 0;
+    String? error;
+    for (var i = 0; i < ordered.length; i += _tracksPerRequest) {
+      final part = ordered.skip(i).take(_tracksPerRequest).toList();
+      final res = await _addTracks(playlist, part);
+      if (!res.ok) {
+        error = res.error;
+        break;
+      }
+      added += part.length;
+    }
+    if (added > 0) {
+      _bumpTargetVersion(playlist.toTarget());
+      await refreshPlaylists(platform);
+    }
+    if (error != null) {
+      return (
+        ok: false,
+        message: added > 0 ? '只收藏了 $added 首：$error' : '收藏失败：$error',
+      );
+    }
+    return (
+      ok: true,
+      message: [
+        '已收藏 $added 首到「$name」',
+        if (batch.missing > 0) '${batch.missing} 首在${platform.label}没有找到',
+      ].join('，'),
+    );
+  }
+
+  static const int _tracksPerRequest = 200;
+
+  /// Saves somebody else's [playlist] to the account, or removes it.
+  Future<({bool ok, String message})> setPlaylistSaved(
+    PlaylistItem playlist, {
+    required bool saved,
+  }) async {
+    final platform = playlist.platform;
+    final session = state.sessions[platform];
+    if (session == null) {
+      return (ok: false, message: '请先登录${platform.label}账号');
+    }
+    final res = await switch (platform) {
+      MusicPlatform.netease =>
+        _netease.setPlaylistSaved(playlist.id, saved: saved),
+      MusicPlatform.qq => _qq.setPlaylistSaved(playlist.id, saved: saved),
+      // Its only interface for this also creates playlists; too easy to get
+      // wrong without an official description.
+      MusicPlatform.kugou => Future.value(
+          (ok: false, error: '酷狗音乐暂不支持在第三方客户端收藏歌单'),
+        ),
+    };
+    if (!res.ok) return (ok: false, message: res.error ?? '操作失败');
+
+    // Shown right away: the platform's own list can lag behind a little.
+    final current = state.sessions[platform] ?? session;
+    final others = [
+      for (final item in current.playlists)
+        if (item.id != playlist.id) item,
+    ];
+    _setSession(
+      current.copyWith(
+        playlists: [
+          ...others.where((item) => !item.isSubscribed),
+          if (saved) playlist.copyWith(isSubscribed: true),
+          ...others.where((item) => item.isSubscribed),
+        ],
+      ),
+    );
+    return (ok: true, message: saved ? '已收藏到「我收藏的歌单」' : '已取消收藏');
   }
 
   Future<({bool ok, String message})> removeSongFromPlaylist(
@@ -658,13 +780,13 @@ class AuthNotifier extends Notifier<AuthState> {
       case MusicPlatform.qq:
         res = await _qq.manipulatePlaylistTracks(
           playlist: playlist,
-          song: song,
+          songs: [song],
           add: false,
         );
       case MusicPlatform.kugou:
         res = await _kugou.manipulatePlaylistTracks(
           playlist: playlist,
-          song: song,
+          songs: [song],
           add: false,
         );
     }

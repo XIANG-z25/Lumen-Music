@@ -5,16 +5,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../models/music_models.dart';
 import '../../providers/navigation_provider.dart';
 import '../../theme/apple_music_theme.dart';
+import '../../theme/phone_text_scale.dart';
 import 'album_art.dart';
 import 'artist_links.dart';
 import 'platform_badge.dart';
+import 'song_labels.dart';
 
-const double _compactRowExtent = 58;
+const double _compactRowExtent = 66;
 const double _regularRowExtent = 54;
 
 /// Fixed height of a [SongRow]; every row in a list has the same extent.
 double songRowExtent(BuildContext context) =>
-    isMobileUi(context) ? _compactRowExtent : _regularRowExtent;
+    isMobileUi(context)
+        ? scaledExtent(context, _compactRowExtent, text: 42)
+        : _regularRowExtent;
 
 /// Lazily built list of [SongRow]s.
 ///
@@ -81,12 +85,14 @@ class _SongRowState extends ConsumerState<SongRow> {
     final p = context.palette;
     final isCompact = isMobileUi(context);
     final showAlbum = widget.showAlbumColumn && !isCompact;
-    final isEven = widget.index.isEven;
-    final bgColor = _hovered
-        ? p.hoverBg
-        : (widget.isPlaying
-              ? p.accent.withValues(alpha: 0.12)
-              : (isEven ? p.zebraBg : Colors.transparent));
+    // Phones mark the current song by its title and on its cover.
+    final bgColor = isCompact
+        ? null
+        : _hovered
+            ? p.hoverBg
+            : (widget.isPlaying
+                ? p.accent.withValues(alpha: 0.12)
+                : (widget.index.isEven ? p.zebraBg : null));
 
     final row = GestureDetector(
       onTap: widget.onTap,
@@ -103,12 +109,15 @@ class _SongRowState extends ConsumerState<SongRow> {
               widget.onMorePressed!(pos);
             },
       child: Container(
-        height: isCompact ? _compactRowExtent : _regularRowExtent,
-        padding: EdgeInsets.symmetric(horizontal: isCompact ? 8 : 14),
-        decoration: BoxDecoration(
-          color: bgColor,
-          borderRadius: BorderRadius.circular(8),
-        ),
+        height: songRowExtent(context),
+        padding: EdgeInsets.symmetric(horizontal: isCompact ? 0 : 14),
+        decoration: isCompact
+            // Filled, so that taps between the texts count as well.
+            ? const BoxDecoration(color: Colors.transparent)
+            : BoxDecoration(
+                color: bgColor,
+                borderRadius: BorderRadius.circular(8),
+              ),
         child: Row(
           children: [
             if (!isCompact) ...[
@@ -131,11 +140,14 @@ class _SongRowState extends ConsumerState<SongRow> {
               ),
               const SizedBox(width: 8),
             ],
-            AlbumArt(
-              url: widget.song.coverUrl,
-              size: isCompact ? 42 : 38,
-              borderRadius: 6,
-            ),
+            if (isCompact)
+              NowPlayingArt(
+                url: widget.song.coverUrl,
+                size: 50,
+                isCurrent: widget.isPlaying,
+              )
+            else
+              AlbumArt(url: widget.song.coverUrl, size: 38, borderRadius: 6),
             const SizedBox(width: 12),
             Expanded(
               flex: 5,
@@ -143,86 +155,98 @@ class _SongRowState extends ConsumerState<SongRow> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          widget.song.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: isCompact ? 14.5 : 13.5,
-                            fontWeight: FontWeight.w500,
-                            color: widget.isPlaying ? p.accent : p.textPrimary,
-                          ),
-                        ),
-                      ),
-                      if (widget.song.isVipOnly) ...[
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 4,
-                            vertical: 1,
-                          ),
-                          decoration: BoxDecoration(
-                            border: Border.all(
-                              color: p.accent.withValues(alpha: 0.7),
-                            ),
-                            borderRadius: BorderRadius.circular(3),
-                          ),
+                  if (isCompact)
+                    SongTitle(song: widget.song, isCurrent: widget.isPlaying)
+                  else
+                    Row(
+                      children: [
+                        Flexible(
                           child: Text(
-                            'VIP',
+                            widget.song.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 9,
-                              fontWeight: FontWeight.w700,
-                              color: p.accent,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w500,
+                              color: widget.isPlaying ? p.accent : p.textPrimary,
                             ),
                           ),
                         ),
-                      ],
-                      if (widget.badgeText != null &&
-                          widget.badgeText!.isNotEmpty) ...[
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 5,
-                            vertical: 1,
-                          ),
-                          decoration: BoxDecoration(
-                            color: p.accent.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(3),
-                          ),
-                          child: Text(
-                            widget.badgeText!,
-                            style: TextStyle(
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w600,
-                              color: p.accent,
+                        if (widget.song.isVipOnly) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              border: Border.all(
+                                color: p.accent.withValues(alpha: 0.7),
+                              ),
+                              borderRadius: BorderRadius.circular(3),
+                            ),
+                            child: Text(
+                              'VIP',
+                              style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w700,
+                                color: p.accent,
+                              ),
                             ),
                           ),
-                        ),
+                        ],
+                        if (widget.badgeText != null &&
+                            widget.badgeText!.isNotEmpty) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              color: p.accent.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(3),
+                            ),
+                            child: Text(
+                              widget.badgeText!,
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w600,
+                                color: p.accent,
+                              ),
+                            ),
+                          ),
+                        ],
                       ],
-                    ],
-                  ),
-                  const SizedBox(height: 2),
-                  ArtistLinksText(
-                    artists: widget.song.artists,
-                    fallbackText: widget.song.artistNames,
-                    trailingAlbum: (!showAlbum && !widget.song.isLocal)
-                        ? widget.song.album
-                        : null,
-                    style: TextStyle(fontSize: 12, color: p.textSecondary),
-                    onArtistTap: widget.song.isLocal
-                        ? null
-                        : (artist) => ref
+                    ),
+                  SizedBox(height: isCompact ? 4 : 2),
+                  if (isCompact)
+                    // Not links: a finger aiming at the row would often open
+                    // the artist instead of playing. The menu has both pages.
+                    SongDetails(
+                      song: widget.song,
+                      isLiked: widget.isLiked,
+                      extraTag: widget.badgeText,
+                    )
+                  else
+                    ArtistLinksText(
+                      artists: widget.song.artists,
+                      fallbackText: widget.song.artistNames,
+                      trailingAlbum: (!showAlbum && !widget.song.isLocal)
+                          ? widget.song.album
+                          : null,
+                      style: TextStyle(fontSize: 12, color: p.textSecondary),
+                      onArtistTap: widget.song.isLocal
+                          ? null
+                          : (artist) => ref
                               .read(navigationProvider.notifier)
                               .openArtistItem(artist),
-                    onAlbumTap: widget.song.isLocal
-                        ? null
-                        : (album) => ref
+                      onAlbumTap: widget.song.isLocal
+                          ? null
+                          : (album) => ref
                               .read(navigationProvider.notifier)
                               .openAlbumItem(album),
-                  ),
+                    ),
                 ],
               ),
             ),
@@ -270,21 +294,13 @@ class _SongRowState extends ConsumerState<SongRow> {
               ),
             ],
             SizedBox(width: isCompact ? 6 : 12),
-            if (!widget.song.isLocal) ...[
+            if (!widget.song.isLocal &&
+                PlatformBadgeScope.shows(context, widget.song.platform)) ...[
               PlatformBadge(platform: widget.song.platform, compact: isCompact),
               SizedBox(width: isCompact ? 2 : 6),
             ],
-            if (widget.onToggleLike != null && isCompact)
-              _CompactRowButton(
-                icon: widget.isLiked
-                    ? CupertinoIcons.heart_fill
-                    : CupertinoIcons.heart,
-                size: 17,
-                color: widget.isLiked ? p.accent : p.textTertiary,
-                label: widget.isLiked ? '取消喜欢' : '喜欢',
-                onTap: (_) => widget.onToggleLike!(),
-              )
-            else if (widget.onToggleLike != null)
+            // On phones the heart is in the menu.
+            if (widget.onToggleLike != null && !isCompact)
               IconButton(
                 onPressed: widget.onToggleLike,
                 splashRadius: 16,
@@ -300,9 +316,9 @@ class _SongRowState extends ConsumerState<SongRow> {
               ),
             if (widget.onMorePressed != null && isCompact)
               _CompactRowButton(
-                icon: CupertinoIcons.ellipsis,
-                size: 18,
-                color: p.textSecondary,
+                icon: CupertinoIcons.ellipsis_vertical,
+                size: 17,
+                color: p.textTertiary,
                 label: '更多操作',
                 onTap: widget.onMorePressed!,
               )
@@ -387,7 +403,7 @@ class _CompactRowButton extends StatelessWidget {
         },
         child: SizedBox(
           width: 40,
-          height: _compactRowExtent,
+          height: double.infinity,
           child: Icon(icon, size: size, color: color),
         ),
       ),

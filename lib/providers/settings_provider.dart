@@ -6,8 +6,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/recommend/music_taste.dart';
+import '../core/recommend/song_mixer.dart';
 import '../core/system/android_system_service.dart';
 import '../core/system/app_paths.dart';
+import '../core/system/app_visibility.dart';
 import '../core/system/desktop_lyrics_service.dart';
 import '../core/system/windows_hotkey_service.dart';
 import '../core/system/windows_startup_service.dart';
@@ -17,6 +20,20 @@ import '../models/settings_models.dart';
 import 'auth_provider.dart';
 import 'navigation_provider.dart';
 import 'player_provider.dart';
+
+const int _defaultAccent = 0xFFF8566C;
+
+/// Raised when the default colours change. Settings always store a colour, so
+/// this tells a choice apart from an old default.
+const int _paletteVersion = 2;
+const int _firstDefaultAccent = 0xFFFA243C;
+
+int _readAccent(Map<String, dynamic> map) {
+  final saved = (map['accentColorValue'] as num?)?.toInt();
+  final isOldDefault =
+      map['paletteVersion'] == null && saved == _firstDefaultAccent;
+  return saved == null || isOldDefault ? _defaultAccent : saved;
+}
 
 class SettingsState {
   final AppThemePreference themePreference;
@@ -40,6 +57,19 @@ class SettingsState {
   final bool enableInAppGlobalLyricBar;
   final bool androidLowPowerBlur;
   final RefreshRateMode refreshRateMode;
+
+  /// Android: whether the notification is a player or a plain line of text.
+  final bool notificationControls;
+
+  /// Phones: the player shows a turning record instead of the square cover.
+  final bool vinylPlayer;
+
+  /// Phones: the bar at the bottom shows the current line of the lyrics.
+  final bool miniPlayerLyrics;
+
+  /// What the home page recommends. Never empty.
+  final List<MusicTaste> tastes;
+  final List<String> mutedArtists;
   final int audioCacheMaxBytes;
   final int openDesktopLyricsCustomizerSeq;
   final int cacheSizeBytes;
@@ -49,7 +79,7 @@ class SettingsState {
 
   const SettingsState({
     this.themePreference = AppThemePreference.dark,
-    this.accentColorValue = 0xFFFA243C,
+    this.accentColorValue = _defaultAccent,
     this.aggregationMode = false,
     this.activePlatform = MusicPlatform.netease,
     this.launchAtStartup = false,
@@ -69,6 +99,11 @@ class SettingsState {
     this.enableInAppGlobalLyricBar = true,
     this.androidLowPowerBlur = false,
     this.refreshRateMode = RefreshRateMode.smart,
+    this.notificationControls = true,
+    this.vinylPlayer = false,
+    this.miniPlayerLyrics = false,
+    this.tastes = MusicTaste.defaults,
+    this.mutedArtists = const [],
     this.audioCacheMaxBytes = AppPaths.defaultAudioCacheLimitBytes,
     this.openDesktopLyricsCustomizerSeq = 0,
     this.cacheSizeBytes = 0,
@@ -105,6 +140,11 @@ class SettingsState {
     bool? enableInAppGlobalLyricBar,
     bool? androidLowPowerBlur,
     RefreshRateMode? refreshRateMode,
+    bool? notificationControls,
+    bool? vinylPlayer,
+    bool? miniPlayerLyrics,
+    List<MusicTaste>? tastes,
+    List<String>? mutedArtists,
     int? audioCacheMaxBytes,
     int? openDesktopLyricsCustomizerSeq,
     int? cacheSizeBytes,
@@ -142,6 +182,11 @@ class SettingsState {
       androidLowPowerBlur:
           androidLowPowerBlur ?? this.androidLowPowerBlur,
       refreshRateMode: refreshRateMode ?? this.refreshRateMode,
+      notificationControls: notificationControls ?? this.notificationControls,
+      vinylPlayer: vinylPlayer ?? this.vinylPlayer,
+      miniPlayerLyrics: miniPlayerLyrics ?? this.miniPlayerLyrics,
+      tastes: tastes ?? this.tastes,
+      mutedArtists: mutedArtists ?? this.mutedArtists,
       audioCacheMaxBytes: audioCacheMaxBytes ?? this.audioCacheMaxBytes,
       openDesktopLyricsCustomizerSeq:
           openDesktopLyricsCustomizerSeq ?? this.openDesktopLyricsCustomizerSeq,
@@ -159,6 +204,7 @@ class SettingsState {
 class SettingsNotifier extends Notifier<SettingsState> {
   final WindowsHotkeyService _hotkeyService = WindowsHotkeyService();
   Timer? _sleepCountdownTimer;
+  DateTime? _sleepDeadline;
 
   @override
   SettingsState build() {
@@ -172,7 +218,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
     );
 
     ref.onDispose(() {
-      _sleepCountdownTimer?.cancel();
+      _disarmSleepTimer();
       unawaited(_hotkeyService.stop());
       DesktopLyricsService.instance.dispose();
     });
@@ -259,11 +305,17 @@ class SettingsNotifier extends Notifier<SettingsState> {
 
     final startupEnabled = await WindowsStartupService.isEnabled();
 
+    // Next to the system's own media card the player in the notification is a
+    // duplicate, so there it starts switched off.
+    final notificationControls = map['notificationControls'] as bool? ??
+        !await AndroidAudioService.instance.hasSystemMediaCard();
+
+    final rawMutedArtists = map['mutedArtists'];
+
     state = state.copyWith(
       themePreference:
           AppThemePreference.fromId(map['themePreference']?.toString()),
-      accentColorValue:
-          (map['accentColorValue'] as num?)?.toInt() ?? 0xFFFA243C,
+      accentColorValue: _readAccent(map),
       aggregationMode: map['aggregationMode'] == true,
       activePlatform: MusicPlatform.fromCode(map['activePlatform']?.toString()),
       launchAtStartup: startupEnabled,
@@ -285,6 +337,14 @@ class SettingsNotifier extends Notifier<SettingsState> {
       androidLowPowerBlur: map['androidLowPowerBlur'] == true,
       refreshRateMode:
           RefreshRateMode.fromId(map['refreshRateMode']?.toString()),
+      notificationControls: notificationControls,
+      vinylPlayer: map['vinylPlayer'] == true,
+      miniPlayerLyrics: map['miniPlayerLyrics'] == true,
+      tastes: MusicTaste.listFromIds(map['tastes']),
+      mutedArtists: [
+        if (rawMutedArtists is List)
+          for (final name in rawMutedArtists) name.toString(),
+      ],
       audioCacheMaxBytes: (map['audioCacheMaxBytes'] as num?)?.toInt() ??
           AppPaths.defaultAudioCacheLimitBytes,
       shortcuts: parsedShortcuts,
@@ -320,6 +380,33 @@ class SettingsNotifier extends Notifier<SettingsState> {
       for (final entry in state.shortcuts.entries)
         entry.key.id: entry.value.toJson(),
     };
+    final fields = <String, dynamic>{
+      'themePreference': state.themePreference.id,
+      'accentColorValue': state.accentColorValue,
+      'paletteVersion': _paletteVersion,
+      'aggregationMode': state.aggregationMode,
+      'activePlatform': state.activePlatform.code,
+      'showLyricTranslation': state.showLyricTranslation,
+      'lyricFontScale': state.lyricFontScale,
+      'enableShortcuts': state.enableShortcuts,
+      'enableGlobalHotkeys': state.enableGlobalHotkeys,
+      'sleepTimerAction': state.sleepTimerAction.id,
+      'closeButtonBehavior': state.closeButtonBehavior.id,
+      'searchHistory': state.searchHistory,
+      'desktopLyrics': state.desktopLyrics.toJson(),
+      'enableGlobalStatusBarLyrics': state.enableGlobalStatusBarLyrics,
+      'globalStatusLyricMode': state.globalStatusLyricMode.id,
+      'enableInAppGlobalLyricBar': state.enableInAppGlobalLyricBar,
+      'androidLowPowerBlur': state.androidLowPowerBlur,
+      'refreshRateMode': state.refreshRateMode.id,
+      'notificationControls': state.notificationControls,
+      'vinylPlayer': state.vinylPlayer,
+      'miniPlayerLyrics': state.miniPlayerLyrics,
+      'tastes': [for (final taste in state.tastes) taste.id],
+      'mutedArtists': state.mutedArtists,
+      'audioCacheMaxBytes': state.audioCacheMaxBytes,
+      'shortcuts': shortcutsMap,
+    };
 
     try {
       if (Platform.isWindows) {
@@ -334,54 +421,11 @@ class SettingsNotifier extends Notifier<SettingsState> {
             }
           } catch (_) {}
         }
-        existing.addAll({
-          'themePreference': state.themePreference.id,
-          'accentColorValue': state.accentColorValue,
-          'aggregationMode': state.aggregationMode,
-          'activePlatform': state.activePlatform.code,
-          'showLyricTranslation': state.showLyricTranslation,
-          'lyricFontScale': state.lyricFontScale,
-          'enableShortcuts': state.enableShortcuts,
-          'enableGlobalHotkeys': state.enableGlobalHotkeys,
-          'sleepTimerAction': state.sleepTimerAction.id,
-          'closeButtonBehavior': state.closeButtonBehavior.id,
-          'searchHistory': state.searchHistory,
-          'desktopLyrics': state.desktopLyrics.toJson(),
-          'enableGlobalStatusBarLyrics': state.enableGlobalStatusBarLyrics,
-          'globalStatusLyricMode': state.globalStatusLyricMode.id,
-          'enableInAppGlobalLyricBar': state.enableInAppGlobalLyricBar,
-          'androidLowPowerBlur': state.androidLowPowerBlur,
-          'refreshRateMode': state.refreshRateMode.id,
-          'audioCacheMaxBytes': state.audioCacheMaxBytes,
-          'shortcuts': shortcutsMap,
-        });
+        existing.addAll(fields);
         await file.writeAsString(jsonEncode(existing));
       } else {
         final prefs = await SharedPreferences.getInstance();
-        await prefs.setString(
-          'app_settings',
-          jsonEncode({
-            'themePreference': state.themePreference.id,
-            'accentColorValue': state.accentColorValue,
-            'aggregationMode': state.aggregationMode,
-            'activePlatform': state.activePlatform.code,
-            'showLyricTranslation': state.showLyricTranslation,
-            'lyricFontScale': state.lyricFontScale,
-            'enableShortcuts': state.enableShortcuts,
-            'enableGlobalHotkeys': state.enableGlobalHotkeys,
-            'sleepTimerAction': state.sleepTimerAction.id,
-            'closeButtonBehavior': state.closeButtonBehavior.id,
-            'searchHistory': state.searchHistory,
-            'desktopLyrics': state.desktopLyrics.toJson(),
-            'enableGlobalStatusBarLyrics': state.enableGlobalStatusBarLyrics,
-            'globalStatusLyricMode': state.globalStatusLyricMode.id,
-            'enableInAppGlobalLyricBar': state.enableInAppGlobalLyricBar,
-            'androidLowPowerBlur': state.androidLowPowerBlur,
-            'refreshRateMode': state.refreshRateMode.id,
-            'audioCacheMaxBytes': state.audioCacheMaxBytes,
-            'shortcuts': shortcutsMap,
-          }),
-        );
+        await prefs.setString('app_settings', jsonEncode(fields));
       }
     } catch (_) {}
   }
@@ -613,6 +657,43 @@ class SettingsNotifier extends Notifier<SettingsState> {
     await _persist();
   }
 
+  Future<void> setNotificationControls(bool enabled) async {
+    state = state.copyWith(notificationControls: enabled);
+    ref.read(playerProvider.notifier).pushLyricsSnapshot();
+    await _persist();
+  }
+
+  Future<void> setVinylPlayer(bool enabled) async {
+    state = state.copyWith(vinylPlayer: enabled);
+    await _persist();
+  }
+
+  Future<void> setMiniPlayerLyrics(bool enabled) async {
+    state = state.copyWith(miniPlayerLyrics: enabled);
+    await _persist();
+  }
+
+  Future<void> setTastes(Iterable<MusicTaste> tastes) async {
+    final chosen = tastes.toSet();
+    if (chosen.isEmpty) return;
+    state = state.copyWith(
+      tastes: MusicTaste.values.where(chosen.contains).toList(),
+    );
+    await _persist();
+  }
+
+  Future<void> setArtistMuted(String name, bool muted) async {
+    final key = artistKey(name);
+    state = state.copyWith(
+      mutedArtists: [
+        for (final other in state.mutedArtists)
+          if (artistKey(other) != key) other,
+        if (muted) name.trim(),
+      ],
+    );
+    await _persist();
+  }
+
   Future<void> setAudioCacheMaxBytes(int bytes) async {
     final safeBytes = bytes <= 0 ? 0 : bytes;
     state = state.copyWith(audioCacheMaxBytes: safeBytes);
@@ -694,12 +775,36 @@ class SettingsNotifier extends Notifier<SettingsState> {
   // ---------------------------------------------------------------------------
 
   void startSleepTimer(Duration duration) {
-    _sleepCountdownTimer?.cancel();
+    _disarmSleepTimer();
     state = state.copyWith(
       sleepTimerRemaining: duration,
       sleepAfterCurrentTrack: false,
       statusMessage: '已设置 ${duration.inMinutes} 分钟后${state.sleepTimerAction.label}',
     );
+    _sleepDeadline = DateTime.now().add(duration);
+    if (Platform.isAndroid) {
+      AppVisibility.instance.visible.addListener(_armSleepTimer);
+    }
+    _armSleepTimer();
+  }
+
+  /// Ticks once per second while the countdown can be seen; in the background a
+  /// single timer for the deadline is enough.
+  void _armSleepTimer() {
+    _sleepCountdownTimer?.cancel();
+    final deadline = _sleepDeadline;
+    if (deadline == null) return;
+    if (Platform.isAndroid) {
+      final left = deadline.difference(DateTime.now());
+      if (!AppVisibility.instance.visible.value || left <= Duration.zero) {
+        _sleepCountdownTimer = Timer(
+          left.isNegative ? Duration.zero : left,
+          () => unawaited(_executeSleepTimerAction()),
+        );
+        return;
+      }
+      state = state.copyWith(sleepTimerRemaining: left);
+    }
     _sleepCountdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       final rem = state.sleepTimerRemaining;
       if (rem == null) {
@@ -707,7 +812,6 @@ class SettingsNotifier extends Notifier<SettingsState> {
         return;
       }
       if (rem.inSeconds <= 1) {
-        _sleepCountdownTimer?.cancel();
         unawaited(_executeSleepTimerAction());
       } else {
         state = state.copyWith(
@@ -717,8 +821,16 @@ class SettingsNotifier extends Notifier<SettingsState> {
     });
   }
 
-  void setSleepAfterCurrentTrack(bool enabled) {
+  void _disarmSleepTimer() {
     _sleepCountdownTimer?.cancel();
+    _sleepDeadline = null;
+    if (Platform.isAndroid) {
+      AppVisibility.instance.visible.removeListener(_armSleepTimer);
+    }
+  }
+
+  void setSleepAfterCurrentTrack(bool enabled) {
+    _disarmSleepTimer();
     state = state.copyWith(
       clearSleepTimerRemaining: true,
       sleepAfterCurrentTrack: enabled,
@@ -747,7 +859,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
   }
 
   void cancelSleepTimer() {
-    _sleepCountdownTimer?.cancel();
+    _disarmSleepTimer();
     state = state.copyWith(
       clearSleepTimerRemaining: true,
       sleepAfterCurrentTrack: false,
@@ -756,6 +868,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
   }
 
   Future<void> _executeSleepTimerAction() async {
+    _disarmSleepTimer();
     final action = state.sleepTimerAction;
     state = state.copyWith(
       clearSleepTimerRemaining: true,
@@ -772,7 +885,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
       }
       if (Platform.isAndroid) {
         await AndroidAudioService.instance.stopService();
-        await SystemNavigator.pop();
+        await AndroidAudioService.instance.exitApp();
         return;
       }
       exit(0);

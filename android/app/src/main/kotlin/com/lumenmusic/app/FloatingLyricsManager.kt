@@ -10,7 +10,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Handler
-import android.os.Looper
+import android.os.HandlerThread
 import android.provider.Settings
 import android.text.TextPaint
 import android.text.TextUtils
@@ -18,18 +18,26 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
-import io.flutter.plugin.common.MethodChannel
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+/**
+ * Lyrics floating above other apps.
+ *
+ * The window lives on its own thread and advances the lyrics itself from the
+ * timeline it got at the start of the song, so drawing it costs neither the
+ * Flutter UI thread nor Dart anything. It only redraws while it can be seen.
+ */
 object FloatingLyricsManager {
-    private val mainHandler = Handler(Looper.getMainLooper())
+    /** Enough for a highlight that moves a few pixels per frame. */
+    private const val KARAOKE_FRAME_MS = 33L
 
-    @Volatile
-    var channel: MethodChannel? = null
+    private val lyricsHandler =
+        Handler(HandlerThread("lumen-lyrics").apply { start() }.looper)
 
+    // Everything below belongs to that thread.
     private var appContext: Context? = null
     private var windowManager: WindowManager? = null
     private var lyricsView: FloatingLyricsCanvasView? = null
@@ -52,20 +60,26 @@ object FloatingLyricsManager {
     private var textAlign = 1 // 0 left, 1 center, 2 right
     private var savedX: Int? = null
     private var savedY: Int? = null
+    private var showTranslation = true
+    private var timeOffsetMs = 0L
+
+    private var now = NowPlaying()
+    private var point = PlaybackPoint.ZERO
+    private var screenOn = true
 
     private var mainLine = "Lumen Music"
     private var subLine = ""
-    private var isPlaying = false
     private var lineProgress = 1.0f
+    private val isPlaying: Boolean get() = now.isPlaying
 
     fun hasOverlayPermission(context: Context): Boolean {
         return Settings.canDrawOverlays(context)
     }
 
     fun setVisible(context: Context, visible: Boolean) {
-        appContext = context.applicationContext
-        enabled = visible
-        mainHandler.post {
+        lyricsHandler.post {
+            appContext = context.applicationContext
+            enabled = visible
             if (visible) {
                 ensureShown()
             } else {
@@ -75,89 +89,172 @@ object FloatingLyricsManager {
     }
 
     fun updateConfig(context: Context, args: Map<*, *>) {
-        appContext = context.applicationContext
-        enabled = (args["enabled"] as? Boolean) ?: enabled
-        locked = (args["locked"] as? Boolean) ?: locked
-        twoLineMode = (args["twoLineMode"] as? Boolean) ?: twoLineMode
-        karaokeHighlight = (args["karaokeHighlight"] as? Boolean) ?: karaokeHighlight
-        fontSizeSp = ((args["fontSize"] as? Number)?.toFloat() ?: fontSizeSp)
-            .coerceIn(14f, 44f)
-        fontWeight = ((args["fontWeight"] as? Number)?.toInt() ?: fontWeight)
-            .coerceIn(400, 800)
-        fontFamily = (args["fontFamily"] as? String) ?: fontFamily
-        activeColor = (args["activeColorValue"] as? Number)?.toInt() ?: activeColor
-        inactiveColor = (args["inactiveColorValue"] as? Number)?.toInt() ?: inactiveColor
-        strokeColor = (args["strokeColorValue"] as? Number)?.toInt() ?: strokeColor
-        strokeWidthDp = ((args["strokeWidth"] as? Number)?.toFloat() ?: strokeWidthDp)
-            .coerceIn(0f, 4.5f)
-        backgroundColor = (args["backgroundColorValue"] as? Number)?.toInt() ?: backgroundColor
-        backgroundOpacity = ((args["backgroundOpacity"] as? Number)?.toFloat() ?: backgroundOpacity)
-            .coerceIn(0f, 0.92f)
-        cornerRadiusDp = ((args["cornerRadius"] as? Number)?.toFloat() ?: cornerRadiusDp)
-            .coerceIn(0f, 28f)
-        textAlign = when (args["textAlign"] as? String) {
-            "left" -> 0
-            "right" -> 2
-            else -> 1
-        }
-        val wx = (args["windowX"] as? Number)?.toInt()
-        val wy = (args["windowY"] as? Number)?.toInt()
-        if (wx != null && wy != null) {
-            savedX = wx
-            savedY = wy
-        } else if (!args.containsKey("windowX") && !args.containsKey("windowY")) {
-            savedX = null
-            savedY = null
-        }
+        lyricsHandler.post {
+            appContext = context.applicationContext
+            enabled = (args["enabled"] as? Boolean) ?: enabled
+            locked = (args["locked"] as? Boolean) ?: locked
+            twoLineMode = (args["twoLineMode"] as? Boolean) ?: twoLineMode
+            karaokeHighlight = (args["karaokeHighlight"] as? Boolean) ?: karaokeHighlight
+            fontSizeSp = ((args["fontSize"] as? Number)?.toFloat() ?: fontSizeSp)
+                .coerceIn(14f, 44f)
+            fontWeight = ((args["fontWeight"] as? Number)?.toInt() ?: fontWeight)
+                .coerceIn(400, 800)
+            fontFamily = (args["fontFamily"] as? String) ?: fontFamily
+            activeColor = (args["activeColorValue"] as? Number)?.toInt() ?: activeColor
+            inactiveColor = (args["inactiveColorValue"] as? Number)?.toInt() ?: inactiveColor
+            strokeColor = (args["strokeColorValue"] as? Number)?.toInt() ?: strokeColor
+            strokeWidthDp = ((args["strokeWidth"] as? Number)?.toFloat() ?: strokeWidthDp)
+                .coerceIn(0f, 4.5f)
+            backgroundColor = (args["backgroundColorValue"] as? Number)?.toInt() ?: backgroundColor
+            backgroundOpacity = ((args["backgroundOpacity"] as? Number)?.toFloat() ?: backgroundOpacity)
+                .coerceIn(0f, 0.92f)
+            cornerRadiusDp = ((args["cornerRadius"] as? Number)?.toFloat() ?: cornerRadiusDp)
+                .coerceIn(0f, 28f)
+            textAlign = when (args["textAlign"] as? String) {
+                "left" -> 0
+                "right" -> 2
+                else -> 1
+            }
+            val wx = (args["windowX"] as? Number)?.toInt()
+            val wy = (args["windowY"] as? Number)?.toInt()
+            if (wx != null && wy != null) {
+                savedX = wx
+                savedY = wy
+            } else if (!args.containsKey("windowX") && !args.containsKey("windowY")) {
+                savedX = null
+                savedY = null
+            }
+            showTranslation = (args["showTranslation"] as? Boolean) ?: showTranslation
+            timeOffsetMs = (args["timeOffsetMs"] as? Number)?.toLong() ?: timeOffsetMs
 
-        mainHandler.post {
             if (enabled) {
                 ensureShown()
+                lyricsView?.invalidateStyle()
                 applyParamsUpdate()
-                lyricsView?.invalidate()
+                advance()
             } else {
                 hideInternal()
             }
         }
     }
 
-    fun updateLyricState(args: Map<*, *>) {
-        val m = (args["mainLine"] as? String).orEmpty()
-        val nextMain = if (m.isNotEmpty()) m else "Lumen Music"
-        val nextSub = (args["subLine"] as? String).orEmpty()
-        val nextPlaying = (args["isPlaying"] as? Boolean) ?: isPlaying
-        val nextProgress = ((args["lineProgress"] as? Number)?.toFloat() ?: 1.0f)
-            .coerceIn(0f, 1f)
-        if (nextMain == mainLine &&
-            nextSub == subLine &&
-            nextPlaying == isPlaying &&
-            abs(nextProgress - lineProgress) < 0.002f) {
-            return
+    fun setNowPlaying(next: NowPlaying, nextPoint: PlaybackPoint) {
+        lyricsHandler.post {
+            // The toolbar has a play/pause button.
+            if (next.isPlaying != now.isPlaying) lyricsView?.invalidate()
+            now = next
+            point = nextPoint
+            advance()
         }
-        mainLine = nextMain
-        subLine = nextSub
-        isPlaying = nextPlaying
-        lineProgress = nextProgress
-        mainHandler.post {
-            lyricsView?.invalidate()
+    }
+
+    fun setScreenOn(on: Boolean) {
+        lyricsHandler.post {
+            screenOn = on
+            advance()
         }
     }
 
     fun setLocked(isLocked: Boolean) {
-        locked = isLocked
-        mainHandler.post {
-            if (lyricsView != null) {
-                lyricsView?.setToolbarVisible(false)
+        lyricsHandler.post {
+            locked = isLocked
+            lyricsView?.let {
+                it.setToolbarVisible(false)
                 applyParamsUpdate()
-                lyricsView?.invalidate()
+                it.invalidate()
             }
         }
     }
 
     fun destroy() {
-        enabled = false
-        mainHandler.post { hideInternal() }
+        lyricsHandler.post {
+            enabled = false
+            hideInternal()
+        }
     }
+
+    // ---------------------------------------------------------------------
+    // Lyric timeline
+    // ---------------------------------------------------------------------
+
+    private val advanceTick = Runnable { advance() }
+
+    /** Shows the current line and schedules the next moment anything changes. */
+    private fun advance() {
+        lyricsHandler.removeCallbacks(advanceTick)
+        val view = lyricsView ?: return
+        val position = (point.now() + timeOffsetMs).coerceAtLeast(0L)
+        val index = now.lyrics.indexAt(position)
+
+        val previousMain = mainLine
+        val previousSub = subLine
+        val sung = resolveLine(index, position)
+        val progress = if (karaokeHighlight) sung else 1f
+        val linesChanged = mainLine != previousMain || subLine != previousSub
+        // The window is only as tall as the lines it shows.
+        if (subLine.isEmpty() != previousSub.isEmpty()) view.requestLayout()
+        if (linesChanged || abs(progress - lineProgress) >= 0.002f) {
+            lineProgress = progress
+            view.invalidate()
+        }
+
+        if (!screenOn || !point.advancing || now.lyrics.isEmpty) return
+        val toNextLine = now.lyrics.millisToNextLine(position)
+        val animating = karaokeHighlight && index >= 0 && progress < 1f
+        val delay = when {
+            animating && toNextLine != null -> min(KARAOKE_FRAME_MS, toNextLine)
+            animating -> KARAOKE_FRAME_MS
+            else -> toNextLine ?: return
+        }
+        lyricsHandler.postDelayed(advanceTick, delay.coerceAtLeast(5L))
+    }
+
+    /**
+     * Sets [mainLine] and [subLine] by the rules of `PlayerState.resolveLyricFrame`
+     * in Dart. Returns how much of the line has been sung, 0..1.
+     */
+    private fun resolveLine(index: Int, position: Long): Float {
+        val lyrics = now.lyrics
+        subLine = ""
+        when {
+            !now.hasSong -> {
+                mainLine = "Lumen Music"
+                if (twoLineMode) subLine = "等待播放歌曲"
+                return 0f
+            }
+            now.isPureMusic -> {
+                mainLine = "${now.title} - ${now.artist}"
+                subLine = "纯音乐，请欣赏"
+                return 0f
+            }
+            lyrics.isEmpty -> {
+                mainLine = "${now.title} - ${now.artist}"
+                if (twoLineMode && !now.lyricsPending) subLine = "暂无同步歌词"
+                return 0f
+            }
+            index < 0 -> {
+                mainLine = now.title
+                if (twoLineMode) subLine = lyrics.text(0)
+                return 0f
+            }
+        }
+        mainLine = lyrics.text(index).ifEmpty { "Lumen Music" }
+        if (twoLineMode) {
+            val translation = if (showTranslation) lyrics.translation(index) else ""
+            subLine = when {
+                translation.isNotEmpty() -> translation
+                index + 1 < lyrics.size -> lyrics.text(index + 1)
+                else -> ""
+            }
+        }
+        val start = lyrics.start(index)
+        val span = max(400L, lyrics.endOf(index, now.durationMs) - start)
+        return ((position - start).toFloat() / span).coerceIn(0f, 1f)
+    }
+
+    // ---------------------------------------------------------------------
+    // Window
+    // ---------------------------------------------------------------------
 
     private fun ensureShown() {
         val ctx = appContext ?: return
@@ -198,6 +295,7 @@ object FloatingLyricsManager {
         lyricsView = view
         try {
             wm.addView(view, params)
+            advance()
         } catch (_: Throwable) {
             lyricsView = null
             layoutParams = null
@@ -227,6 +325,7 @@ object FloatingLyricsManager {
     }
 
     private fun hideInternal() {
+        lyricsHandler.removeCallbacks(advanceTick)
         val view = lyricsView ?: return
         try {
             windowManager?.removeViewImmediate(view)
@@ -239,9 +338,7 @@ object FloatingLyricsManager {
     private fun dispatchAction(action: String, extras: Map<String, Any> = emptyMap()) {
         val payload = HashMap<String, Any>(extras)
         payload["action"] = action
-        mainHandler.post {
-            channel?.invokeMethod("onDesktopLyricsAction", payload)
-        }
+        AppChannels.dispatchLyricsAction(payload)
     }
 
     private fun updateWindowPosition(x: Int, y: Int, save: Boolean) {
@@ -291,6 +388,16 @@ object FloatingLyricsManager {
             strokeJoin = Paint.Join.ROUND
         }
 
+        private val backgroundRect = RectF()
+
+        // Measuring text and looking up typefaces dominated drawing, yet both only
+        // change with the line or the style, not from frame to frame.
+        private var fittedFor: Triple<String, String, Int>? = null
+        private var fittedMain = ""
+        private var fittedSub = ""
+        private var mainWidth = 0f
+        private var subWidth = 0f
+
         private val buttons = ArrayList<Btn>()
         private var showToolbar = false
         private val hideToolbarRunnable = Runnable {
@@ -304,15 +411,48 @@ object FloatingLyricsManager {
         private var dragging = false
 
         fun setToolbarVisible(visible: Boolean) {
-            mainHandler.removeCallbacks(hideToolbarRunnable)
+            lyricsHandler.removeCallbacks(hideToolbarRunnable)
             if (showToolbar != visible) {
                 showToolbar = visible
                 requestLayout()
                 invalidate()
             }
             if (visible) {
-                mainHandler.postDelayed(hideToolbarRunnable, 3600L)
+                lyricsHandler.postDelayed(hideToolbarRunnable, 3600L)
             }
+        }
+
+        fun invalidateStyle() {
+            fittedFor = null
+            invalidate()
+        }
+
+        private fun mainTextPx() = (fontSizeSp * 0.78f).coerceIn(13f, 34f) * density
+
+        private fun subTextPx() = (mainTextPx() * 0.64f).coerceAtLeast(11f * density)
+
+        private fun fitText(maxWidth: Float) {
+            val key = Triple(mainLine, subLine, maxWidth.roundToInt())
+            if (key == fittedFor) return
+            fittedFor = key
+            val typeface = resolveTypeface()
+            mainPaint.typeface = typeface
+            mainPaint.textSize = mainTextPx()
+            subPaint.typeface = Typeface.create(typeface, Typeface.NORMAL)
+            subPaint.textSize = subTextPx()
+            fittedMain = fit(mainLine, mainPaint, maxWidth)
+            fittedSub = fit(subLine, subPaint, maxWidth)
+            mainWidth = min(maxWidth, mainPaint.measureText(fittedMain))
+            subWidth = min(maxWidth, subPaint.measureText(fittedSub))
+        }
+
+        private fun fit(text: String, paint: TextPaint, maxWidth: Float): String =
+            TextUtils.ellipsize(text, paint, maxWidth, TextUtils.TruncateAt.END).toString()
+
+        private fun startX(textWidth: Float, padding: Float): Float = when (textAlign) {
+            0 -> padding
+            2 -> width - padding - textWidth
+            else -> (width - textWidth) / 2f
         }
 
         private fun resolveTypeface(): Typeface {
@@ -327,8 +467,8 @@ object FloatingLyricsManager {
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val w = MeasureSpec.getSize(widthMeasureSpec).coerceAtLeast((280 * density).roundToInt())
-            val mainPx = (fontSizeSp * 0.78f).coerceIn(13f, 34f) * density
-            val subPx = (mainPx * 0.64f).coerceAtLeast(11f * density)
+            val mainPx = mainTextPx()
+            val subPx = subTextPx()
             val showSub = twoLineMode && subLine.isNotEmpty()
             val toolbarH = if (showToolbar && !locked) 34f * density else 0f
             val h = (16f * density + toolbarH + mainPx * 1.38f + (if (showSub) subPx * 1.42f + 4f * density else 0f))
@@ -347,7 +487,7 @@ object FloatingLyricsManager {
                 val baseRgb = backgroundColor and 0x00FFFFFF
                 bgPaint.color = ((alphaFloat * 255f).roundToInt().coerceIn(0, 255) shl 24) or baseRgb
                 val rad = cornerRadiusDp * density
-                val rect = RectF(1f, 1f, w - 1f, h - 1f)
+                val rect = backgroundRect.apply { set(1f, 1f, w - 1f, h - 1f) }
                 canvas.drawRoundRect(rect, rad, rad, bgPaint)
                 if (toolbarVisible) {
                     canvas.drawRoundRect(rect, rad, rad, borderPaint)
@@ -383,26 +523,14 @@ object FloatingLyricsManager {
                 topY += 32f * density
             }
 
-            val tf = resolveTypeface()
-            val mainPx = (fontSizeSp * 0.78f).coerceIn(13f, 34f) * density
-            val subPx = (mainPx * 0.64f).coerceAtLeast(11f * density)
             val padX = 16f * density
-            val maxTextW = max(60f, w - padX * 2f)
-
-            mainPaint.typeface = tf
-            mainPaint.textSize = mainPx
-            val fittedMain = TextUtils.ellipsize(mainLine, mainPaint, maxTextW, TextUtils.TruncateAt.END).toString()
-            val mainTw = min(maxTextW, mainPaint.measureText(fittedMain))
-            val mainStartX = when (textAlign) {
-                0 -> padX
-                2 -> w - padX - mainTw
-                else -> (w - mainTw) / 2f
-            }
+            fitText(max(60f, w - padX * 2f))
+            val mainStartX = startX(mainWidth, padX)
             val mainBaseline = topY - mainPaint.ascent()
 
             if (strokeWidthDp > 0.05f) {
-                strokePaint.typeface = tf
-                strokePaint.textSize = mainPx
+                strokePaint.typeface = mainPaint.typeface
+                strokePaint.textSize = mainPaint.textSize
                 strokePaint.color = strokeColor
                 strokePaint.strokeWidth = strokeWidthDp * density * 1.8f
                 canvas.drawText(fittedMain, mainStartX, mainBaseline, strokePaint)
@@ -411,30 +539,22 @@ object FloatingLyricsManager {
             mainPaint.color = inactiveColor
             canvas.drawText(fittedMain, mainStartX, mainBaseline, mainPaint)
 
-            val prog = if (karaokeHighlight) lineProgress else 1.0f
-            if (prog > 0.005f && mainTw > 1f) {
+            val prog = lineProgress
+            if (prog > 0.005f && mainWidth > 1f) {
                 canvas.save()
-                canvas.clipRect(mainStartX - 2f, 0f, mainStartX + mainTw * prog + 2f, h)
+                canvas.clipRect(mainStartX - 2f, 0f, mainStartX + mainWidth * prog + 2f, h)
                 mainPaint.color = activeColor
                 canvas.drawText(fittedMain, mainStartX, mainBaseline, mainPaint)
                 canvas.restore()
             }
 
             if (twoLineMode && subLine.isNotEmpty()) {
-                subPaint.typeface = Typeface.create(tf, Typeface.NORMAL)
-                subPaint.textSize = subPx
-                val fittedSub = TextUtils.ellipsize(subLine, subPaint, maxTextW, TextUtils.TruncateAt.END).toString()
-                val subTw = min(maxTextW, subPaint.measureText(fittedSub))
-                val subStartX = when (textAlign) {
-                    0 -> padX
-                    2 -> w - padX - subTw
-                    else -> (w - subTw) / 2f
-                }
+                val subStartX = startX(subWidth, padX)
                 val subBaseline = mainBaseline + mainPaint.descent() + 4f * density - subPaint.ascent()
 
                 if (strokeWidthDp > 0.05f) {
                     strokePaint.typeface = subPaint.typeface
-                    strokePaint.textSize = subPx
+                    strokePaint.textSize = subPaint.textSize
                     strokePaint.color = strokeColor
                     strokePaint.strokeWidth = strokeWidthDp * density * 1.3f
                     canvas.drawText(fittedSub, subStartX, subBaseline, strokePaint)

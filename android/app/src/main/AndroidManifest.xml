@@ -42,6 +42,17 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
+        <!-- Read by the system's media card, so it must be exported. It only
+             answers apps that ship with the phone; see MediaBrowseService. -->
+        <service
+            android:name=".MediaBrowseService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+                <action android:name="com.vivo.musicwidgetmix.support.service" />
+            </intent-filter>
+        </service>
+
         <meta-data
             android:name="android.allow_multiple_resumed_activities"
             android:value="true" />

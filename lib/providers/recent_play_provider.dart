@@ -116,13 +116,13 @@ final recentPlayProvider =
 );
 
 /// Merged view combining local persisted play history and optional NetEase
-/// cloud recent plays (deduplicated by song ID, local plays first).
+/// cloud recent plays (deduplicated, local plays first).
 final recentPlayedSongsProvider = Provider<List<SongItem>>((ref) {
   final localEntries = ref.watch(recentPlayProvider);
-  final seen = <int>{};
+  final seen = <String>{};
   final merged = <SongItem>[];
   for (final e in localEntries) {
-    if (seen.add(e.song.id)) {
+    if (seen.add(e.song.uniqueKey)) {
       merged.add(e.song);
     }
   }

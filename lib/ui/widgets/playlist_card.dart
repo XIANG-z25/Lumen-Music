@@ -2,11 +2,13 @@ import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../models/music_models.dart';
 import '../../theme/apple_music_theme.dart';
 import 'album_art.dart';
 import 'platform_badge.dart';
+import 'save_actions.dart';
 
 /// Cover grid that only builds the rows near the viewport.
 ///
@@ -28,8 +30,8 @@ class SliverCardGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isMobile = isMobileUi(context);
-    final spacing = isMobile ? 10.0 : 20.0;
-    final runSpacing = isMobile ? 14.0 : 24.0;
+    final spacing = isMobile ? 14.0 : 20.0;
+    final runSpacing = isMobile ? 18.0 : 24.0;
     return SliverLayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.crossAxisExtent;
@@ -69,9 +71,11 @@ class SliverCardGrid extends StatelessWidget {
 
 class MediaCoverCard extends StatefulWidget {
   final String title;
+  final int titleLines;
   final String subtitle;
   final String coverUrl;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
   final double width;
   final MusicPlatform? platform;
 
@@ -80,6 +84,8 @@ class MediaCoverCard extends StatefulWidget {
     required this.title,
     required this.coverUrl,
     required this.onTap,
+    this.onLongPress,
+    this.titleLines = 2,
     this.subtitle = '',
     this.width = 176,
     this.platform,
@@ -102,6 +108,8 @@ class _MediaCoverCardState extends State<MediaCoverCard> {
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         onTap: widget.onTap,
+        onLongPress: widget.onLongPress,
+        onSecondaryTap: widget.onLongPress,
         child: SizedBox(
           width: widget.width,
           child: Column(
@@ -116,11 +124,12 @@ class _MediaCoverCardState extends State<MediaCoverCard> {
                     child: AlbumArt(
                       url: widget.coverUrl,
                       size: widget.width,
-                      borderRadius: isCompact ? 8 : 10,
+                      borderRadius: isCompact ? 12 : 14,
                       withShadow: true,
                     ),
                   ),
-                  if (widget.platform != null)
+                  if (widget.platform != null &&
+                      PlatformBadgeScope.shows(context, widget.platform!))
                     Positioned(
                       left: isCompact ? 6 : 8,
                       top: isCompact ? 6 : 8,
@@ -153,7 +162,7 @@ class _MediaCoverCardState extends State<MediaCoverCard> {
               SizedBox(height: isCompact ? 6 : 8),
               Text(
                 widget.title,
-                maxLines: 2,
+                maxLines: widget.titleLines,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: isCompact ? 12 : 13,
@@ -182,7 +191,7 @@ class _MediaCoverCardState extends State<MediaCoverCard> {
   }
 }
 
-class PlaylistCard extends StatelessWidget {
+class PlaylistCard extends ConsumerWidget {
   final PlaylistItem playlist;
   final VoidCallback onTap;
   final double width;
@@ -195,7 +204,7 @@ class PlaylistCard extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return MediaCoverCard(
       title: playlist.name,
       subtitle: playlist.creatorName,
@@ -203,6 +212,7 @@ class PlaylistCard extends StatelessWidget {
       width: width,
       platform: playlist.platform,
       onTap: onTap,
+      onLongPress: () => showPlaylistMenu(context, ref, playlist),
     );
   }
 }

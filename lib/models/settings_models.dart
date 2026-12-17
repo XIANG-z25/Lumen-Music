@@ -485,13 +485,14 @@ class AccentPreset {
   const AccentPreset(this.name, this.color);
 
   static const List<AccentPreset> presets = [
+    AccentPreset('珊瑚', Color(0xFFF8566C)),
+    AccentPreset('樱粉', Color(0xFFEF7AA6)),
+    AccentPreset('暮紫', Color(0xFF9479F2)),
+    AccentPreset('晴蓝', Color(0xFF4B8DF8)),
+    AccentPreset('湖青', Color(0xFF27AFB8)),
+    AccentPreset('松石', Color(0xFF35B586)),
+    AccentPreset('蜜橘', Color(0xFFF2854A)),
+    AccentPreset('香槟', Color(0xFFC79A55)),
     AccentPreset('鸭梨红', Color(0xFFFA243C)),
-    AccentPreset('冈易红', Color(0xFFE60026)),
-    AccentPreset('海湾蓝', Color(0xFF0A84FF)),
-    AccentPreset('薄荷绿', Color(0xFF30D158)),
-    AccentPreset('琥珀橙', Color(0xFFFF9F0A)),
-    AccentPreset('丁香紫', Color(0xFFBF5AF2)),
-    AccentPreset('樱花粉', Color(0xFFFF6482)),
-    AccentPreset('青碧蓝', Color(0xFF5AC8FA)),
   ];
 }

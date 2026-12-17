@@ -16,7 +16,9 @@ import '../../providers/settings_provider.dart';
 import '../../theme/apple_music_theme.dart';
 import '../widgets/album_art.dart';
 import '../widgets/desktop_lyrics_customizer.dart';
+import '../widgets/page_back_button.dart';
 import '../widgets/platform_badge.dart';
+import '../widgets/taste_sheet.dart';
 import 'login_dialog.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
@@ -28,7 +30,7 @@ class SettingsPage extends ConsumerStatefulWidget {
 
 class _SettingsPageState extends ConsumerState<SettingsPage> {
   static const String _githubUrl = 'https://github.com/lbh66600/Lumen-Music';
-  static const String _appVersion = 'v1.3.1';
+  static const String _appVersion = 'v1.5.0';
 
   final TextEditingController _hexColorController = TextEditingController();
   ShortcutAction? _recordingAction;
@@ -138,7 +140,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             final p = ctx.palette;
             final preview = HSVColor.fromAHSV(1.0, hue, sat, val).toColor();
             return AlertDialog(
-              backgroundColor: p.accent,
+              backgroundColor: ThemePalette.ink,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(16),
                 side: BorderSide(color: Colors.white.withValues(alpha: 0.25)),
@@ -288,8 +290,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     Navigator.of(ctx).pop();
                   },
                   style: FilledButton.styleFrom(
-                    backgroundColor: Colors.white,
-                    foregroundColor: p.accent,
+                    backgroundColor: p.accent,
+                    foregroundColor: Colors.white,
                   ),
                   child: const Text(
                     '应用颜色',
@@ -356,26 +358,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
 
     final sections = <Widget>[
-      if (canGoBack)
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            onPressed: () => ref.read(navigationProvider.notifier).goBack(),
-            icon: Icon(
-              CupertinoIcons.chevron_back,
-              size: 16,
-              color: p.accent,
-            ),
-            label: Text(
-              '返回',
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
-                color: p.accent,
-              ),
-            ),
-          ),
-        ),
+      const PageBackButton(),
       const SizedBox(height: 4),
       Text(
         '个性化设置',
@@ -387,32 +370,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ),
       ),
       const SizedBox(height: 8),
-      Divider(color: p.divider, height: 1),
-      const SizedBox(height: 24),
+      Divider(color: p.outline, height: 1),
+      const SizedBox(height: 16),
 
       // 1. Account & Multi-Platform Mode
       _SettingsSection(
         title: '多平台账号与聚合模式',
         children: [
-          SwitchListTile.adaptive(
+          _SettingsToggleRow(
+            title: '聚合模式',
+            subtitle: aggregationMode
+                ? '已开启：推荐、榜单、搜索、资料库、最近播放与待播清单展示全部平台'
+                : '已关闭（默认）：仅显示当前选定的登录平台',
             value: aggregationMode,
-            activeTrackColor: p.accent,
-            onChanged: (v) =>
-                ref.read(settingsProvider.notifier).setAggregationMode(v),
-            title: Text(
-              '聚合模式',
-              style: TextStyle(
-                fontSize: 14.5,
-                fontWeight: FontWeight.w600,
-                color: p.textPrimary,
-              ),
-            ),
-            subtitle: Text(
-              aggregationMode
-                  ? '已开启：现在就听、浏览、搜索、资料库、最近播放与待播清单展示全部平台'
-                  : '已关闭（默认）：仅显示当前选定的登录平台',
-              style: TextStyle(fontSize: 12.5, color: p.textSecondary),
-            ),
+            onChanged: ref.read(settingsProvider.notifier).setAggregationMode,
           ),
           if (!aggregationMode)
             Padding(
@@ -425,7 +396,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     ChoiceChip(
                       label: Text('${plat.code} ${plat.label}'),
                       selected: activePlatform == plat,
-                      selectedColor: Color(plat.colorValue),
                       labelStyle: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
@@ -533,6 +503,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
       const SizedBox(height: 22),
 
+      // Recommendations & notification
+      _SettingsSection(
+        title: Platform.isAndroid ? '推荐与通知' : '推荐',
+        children: [
+          const _TasteRow(),
+          if (Platform.isAndroid) ...[
+            Divider(color: p.divider, height: 1),
+            const _NotificationControlsRows(),
+          ],
+        ],
+      ),
+      const SizedBox(height: 22),
+
       // 2. Appearance & Theme
       _SettingsSection(
         title: '外观与主题',
@@ -633,6 +616,26 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ),
           ),
           Divider(color: p.divider, height: 1),
+          if (isMobileUi(context)) ...[
+            _SettingsToggleRow(
+              title: '黑胶唱片播放页',
+              subtitle: '播放时封面像唱片一样转动，会多用一点电',
+              value:
+                  ref.watch(settingsProvider.select((s) => s.vinylPlayer)),
+              onChanged: ref.read(settingsProvider.notifier).setVinylPlayer,
+            ),
+            Divider(color: p.divider, height: 1),
+            _SettingsToggleRow(
+              title: '底部播放条显示歌词',
+              subtitle: '在歌名下方滚动显示当前这一句；关闭后只显示歌名和歌手',
+              value: ref.watch(
+                settingsProvider.select((s) => s.miniPlayerLyrics),
+              ),
+              onChanged:
+                  ref.read(settingsProvider.notifier).setMiniPlayerLyrics,
+            ),
+            Divider(color: p.divider, height: 1),
+          ],
           _SettingsToggleRow(
             title: '全屏歌词显示双语翻译',
             subtitle: '外文歌曲自动在原词下方显示中文译文',
@@ -1228,8 +1231,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
           color: p.surfaceCard,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: p.divider),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: p.outline),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1277,7 +1280,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           hPad,
           canGoBack ? 10 : (isMobile ? 16 : 20),
           hPad,
-          isMobile ? 136 : 56,
+          isMobile ? kMobileBarsExtent : 56,
         ),
         physics: const ClampingScrollPhysics(),
         itemCount: sections.length,
@@ -1525,8 +1528,8 @@ class _SettingsSection extends StatelessWidget {
             color: p.surfaceCard,
             clipBehavior: Clip.antiAlias,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-              side: BorderSide(color: p.divider),
+              borderRadius: BorderRadius.circular(20),
+              side: BorderSide(color: p.outline),
             ),
             child: Column(children: children),
           ),
@@ -1622,7 +1625,7 @@ class _ThemeModeCard extends StatelessWidget {
             color: selected ? p.accent.withValues(alpha: 0.14) : p.windowBg,
             borderRadius: BorderRadius.circular(10),
             border: Border.all(
-              color: selected ? p.accent : p.divider,
+              color: selected ? p.accent : p.outline,
               width: selected ? 1.5 : 1,
             ),
           ),
@@ -1772,6 +1775,118 @@ class _ColorSliderRow extends StatelessWidget {
   }
 }
 
+class _TasteRow extends ConsumerWidget {
+  const _TasteRow();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final (tastes, muted) = ref.watch(
+      settingsProvider.select((s) => (s.tastes, s.mutedArtists.length)),
+    );
+    return _SettingsLinkRow(
+      title: '推荐口味',
+      subtitle: [
+        tastes.map((t) => t.label).join('、'),
+        if (muted > 0) '已屏蔽 $muted 位歌手',
+      ].join(' · '),
+      onTap: () => showTasteSheet(context),
+    );
+  }
+}
+
+/// Whether the notification shade shows a player next to the system's own one.
+class _NotificationControlsRows extends ConsumerWidget {
+  const _NotificationControlsRows();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.palette;
+    final enabled =
+        ref.watch(settingsProvider.select((s) => s.notificationControls));
+    return Column(
+      children: [
+        _SettingsToggleRow(
+          title: '通知栏播放控件',
+          subtitle: enabled
+              ? '通知栏和锁屏显示封面、歌词和播放按钮'
+              : '已关闭，通知栏只留一行提示。原子随身听、耳机和蓝牙按键照常可用',
+          value: enabled,
+          onChanged:
+              ref.read(settingsProvider.notifier).setNotificationControls,
+        ),
+        if (!enabled)
+          _SettingsLinkRow(
+            title: '连剩下的一行也隐藏',
+            subtitle: 'Android 要求后台播放保留一条通知；在系统设置里关掉「后台播放提示」即可，不影响播放',
+            onTap: () async {
+              final opened = await AndroidAudioService.instance
+                  .openQuietNotificationSettings();
+              if (!opened && context.mounted) {
+                showAppToast(context, '请在系统设置的「通知」里找到本应用');
+              }
+            },
+            color: p.accent,
+          ),
+      ],
+    );
+  }
+}
+
+class _SettingsLinkRow extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final Color? color;
+  final VoidCallback onTap;
+
+  const _SettingsLinkRow({
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+    this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: color ?? p.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: TextStyle(fontSize: 12, color: p.textSecondary),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Icon(
+              CupertinoIcons.chevron_right,
+              size: 15,
+              color: p.textTertiary,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _RefreshRateRow extends ConsumerStatefulWidget {
   const _RefreshRateRow();
 
@@ -1852,7 +1967,7 @@ class _TimerChip extends StatelessWidget {
       selectedColor: p.accent.withValues(alpha: 0.2),
       checkmarkColor: p.accent,
       backgroundColor: p.windowBg,
-      side: BorderSide(color: selected ? p.accent : p.divider),
+      side: BorderSide(color: selected ? p.accent : p.outline),
       labelStyle: TextStyle(
         fontSize: 12.5,
         color: selected ? p.accent : p.textPrimary,

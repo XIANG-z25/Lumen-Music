@@ -12,6 +12,7 @@ import '../../providers/player_provider.dart';
 import '../../theme/apple_music_theme.dart';
 import '../widgets/album_art.dart';
 import '../widgets/artist_links.dart';
+import '../widgets/page_back_button.dart';
 import '../widgets/platform_badge.dart';
 import '../widgets/playlist_card.dart';
 import '../widgets/route_scroll_scope.dart';
@@ -49,7 +50,7 @@ class _ArtistDetailPageState extends ConsumerState<ArtistDetailPage> {
     final downloadedKeys = ref.watch(downloadedSongKeysProvider);
     final isCompact = isMobileUi(context);
     final hPad = responsiveHorizontalPadding(context);
-    final bottomPad = isCompact ? 136.0 : 48.0;
+    final bottomPad = isCompact ? kMobileBarsExtent : 48.0;
 
     return asyncDetail.when(
       loading: () => const Center(child: CupertinoActivityIndicator(radius: 14)),
@@ -84,32 +85,12 @@ class _ArtistDetailPageState extends ConsumerState<ArtistDetailPage> {
         return CustomScrollView(
           key: RouteStorageScope.scrollKey(context, 'artist'),
           slivers: [
-            if (canGoBack)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(isCompact ? 8 : 28, 12, hPad, 0),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: () =>
-                          ref.read(navigationProvider.notifier).goBack(),
-                      icon: Icon(
-                        CupertinoIcons.chevron_back,
-                        size: 16,
-                        color: p.accent,
-                      ),
-                      label: Text(
-                        '返回',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
-                          color: p.accent,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: hPad),
+                child: const PageBackButton(),
               ),
+            ),
             SliverToBoxAdapter(
               child: Padding(
                 padding: EdgeInsets.fromLTRB(
@@ -391,7 +372,7 @@ class _ArtistDetailPageState extends ConsumerState<ArtistDetailPage> {
               decoration: BoxDecoration(
                 color: p.surfaceCard,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: p.divider),
+                border: Border.all(color: p.outline),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,

@@ -12,6 +12,7 @@ import '../../providers/player_provider.dart';
 import '../../providers/recent_play_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../theme/apple_music_theme.dart';
+import '../widgets/page_back_button.dart';
 import '../widgets/platform_account_menu.dart';
 import '../widgets/platform_badge.dart';
 import '../widgets/route_scroll_scope.dart';
@@ -81,27 +82,7 @@ class RecentPlayedPage extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (canGoBack)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: () =>
-                          ref.read(navigationProvider.notifier).goBack(),
-                      icon: Icon(
-                        CupertinoIcons.chevron_back,
-                        size: 16,
-                        color: p.accent,
-                      ),
-                      label: Text(
-                        '返回',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
-                          color: p.accent,
-                        ),
-                      ),
-                    ),
-                  ),
+                const PageBackButton(),
                 Wrap(
                   alignment: WrapAlignment.spaceBetween,
                   crossAxisAlignment: WrapCrossAlignment.end,
@@ -284,7 +265,7 @@ class RecentPlayedPage extends ConsumerWidget {
               hPad,
               0,
               hPad,
-              isMobile ? 136 : 48,
+              isMobile ? kMobileBarsExtent : 48,
             ),
             sliver: SongSliverList(
               itemCount: songs.length,

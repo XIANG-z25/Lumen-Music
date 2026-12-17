@@ -10,14 +10,22 @@ import 'package:media_kit/media_kit.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/api/music_platform_service.dart';
+import '../core/audio/media_kit_position_source.dart';
+import '../core/audio/playback_clock.dart';
+import '../core/audio/queue_order.dart';
 import '../core/audio/windows_mci_player.dart';
 import '../core/audio/windows_mpv_player.dart';
 import '../core/system/android_system_service.dart';
 import '../core/system/app_paths.dart';
+import '../core/system/app_visibility.dart';
 import '../core/system/desktop_lyrics_service.dart';
 import '../models/music_models.dart';
 import '../models/settings_models.dart';
+import 'android_now_playing_bridge.dart';
+import 'auth_provider.dart';
 import 'local_music_provider.dart';
+import 'navigation_provider.dart';
+import 'queue_source.dart';
 import 'recent_play_provider.dart';
 import 'settings_provider.dart';
 
@@ -25,6 +33,9 @@ enum PlayRepeatMode { off, all, one }
 
 class PlayerState {
   final List<SongItem> queue;
+
+  /// Where the songs of the queue came from, by [SongItem.uniqueKey].
+  final Map<String, QueueSource> sources;
   final int currentIndex;
   final bool isPlaying;
   final bool isBuffering;
@@ -48,6 +59,7 @@ class PlayerState {
 
   const PlayerState({
     this.queue = const [],
+    this.sources = const {},
     this.currentIndex = -1,
     this.isPlaying = false,
     this.isBuffering = false,
@@ -181,6 +193,7 @@ class PlayerState {
 
   PlayerState copyWith({
     List<SongItem>? queue,
+    Map<String, QueueSource>? sources,
     int? currentIndex,
     bool? isPlaying,
     bool? isBuffering,
@@ -208,6 +221,7 @@ class PlayerState {
   }) {
     return PlayerState(
       queue: queue ?? this.queue,
+      sources: sources ?? this.sources,
       currentIndex: currentIndex ?? this.currentIndex,
       isPlaying: isPlaying ?? this.isPlaying,
       isBuffering: isBuffering ?? this.isBuffering,
@@ -255,18 +269,20 @@ class PlayerNotifier extends Notifier<PlayerState> {
   bool _disposedForExit = false;
   int _playRequestId = 0;
   CancelToken? _activeDownloadCancel;
-  DateTime _lastAndroidSync = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastDesktopLyricsSync = DateTime.fromMillisecondsSinceEpoch(0);
   int _lastDesktopPushedIndex = -2;
   int _lastDesktopPushedSongId = -1;
-  String? _lastSyncedSongKey;
-  bool? _lastSyncedPlaying;
-  int _lastSyncedLyricIdx = -2;
-  String _lastSyncedGlobalLyricText = '';
-  bool _lastSyncedGlobalEnabled = true;
-  String _lastSyncedGlobalMode = 'subtitle';
-  bool _lastSyncedDesktopLyricsEnabled = false;
-  bool _lastSyncedLocked = false;
+
+  // Android only: see [_onEnginePosition].
+  AndroidNowPlayingBridge? _androidBridge;
+  MediaKitPositionSource? _positionSource;
+  final PlaybackClock _clock = PlaybackClock();
+  Timer? _startupCheckTimer;
+  String? _lyricsPendingKey;
+
+  /// Set while the previous track keeps playing until the next one is opened.
+  bool _ignoreEnginePosition = false;
+
   bool _audioFocusDucked = false;
 
   /// High-frequency progress & active lyric index notifiers decoupled from
@@ -274,6 +290,10 @@ class PlayerNotifier extends Notifier<PlayerState> {
   final ValueNotifier<Duration> positionNotifier =
       ValueNotifier<Duration>(Duration.zero);
   final ValueNotifier<int> activeLyricIndexNotifier = ValueNotifier<int>(-1);
+
+  /// Exact position, even while [positionNotifier] is paused in the background.
+  Duration get currentPosition =>
+      _androidBridge != null ? _clock.position : positionNotifier.value;
 
   double get _effectivePlayerVolume =>
       state.isMuted ? 0.0 : (state.volume * (_audioFocusDucked ? 0.22 : 1.0));
@@ -305,10 +325,15 @@ class PlayerNotifier extends Notifier<PlayerState> {
             onPrevious: previous,
             onSeekTo: seek,
             onAudioFocusDuck: setAudioFocusDucked,
+            onBrowse: (list) async => await _androidBridge?.browse(list) ?? [],
+            onPlayFromMediaId: playFromMediaId,
+            onSetLiked: setCurrentSongLiked,
+            onSetLoopMode: setSystemLoopMode,
           );
           AndroidAudioService.instance.setAudioDevicesChangedHandler(
             () => unawaited(refreshAudioOutputDevices()),
           );
+          _bindAndroidBackgroundMode();
         }
       }
       unawaited(_loadSavedQuality());
@@ -318,6 +343,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
           sub.cancel();
         }
         _activeDownloadCancel?.cancel('disposed');
+        _startupCheckTimer?.cancel();
         _winMpvPlayer?.dispose();
         _winMciPlayer?.dispose();
         _mediaKitPlayer?.dispose();
@@ -585,6 +611,10 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
   void _syncProgressTrackers(Duration pos) {
     positionNotifier.value = pos;
+    _updateLyricIndex(pos);
+  }
+
+  void _updateLyricIndex(Duration pos) {
     final nextIdx = PlayerState.findLyricIndexAt(
       state.lyrics,
       pos,
@@ -622,6 +652,11 @@ class PlayerNotifier extends Notifier<PlayerState> {
   }
 
   void pushLyricsSnapshot() {
+    if (_androidBridge case final bridge?) {
+      // The native service draws the floating lyrics from the same data.
+      bridge.requestSync(positionChanged: true);
+      return;
+    }
     final settings = ref.read(settingsProvider);
     final cfg = settings.desktopLyrics;
     if (cfg.enabled) {
@@ -635,9 +670,6 @@ class PlayerNotifier extends Notifier<PlayerState> {
               offsetMs: cfg.timeOffsetMs,
             );
       _pushDesktopLyricsNow(cfg);
-    }
-    if (Platform.isAndroid) {
-      _syncAndroidNotification(force: true);
     }
   }
 
@@ -677,63 +709,95 @@ class PlayerNotifier extends Notifier<PlayerState> {
     );
   }
 
-  void _syncAndroidNotification({bool force = false}) {
-    if (!Platform.isAndroid) return;
-    final song = state.currentSong;
-    if (song == null) return;
-    final settings = ref.read(settingsProvider);
-    final pos = positionNotifier.value;
-    final curIdx = activeLyricIndexNotifier.value;
-    final frame = state.resolveLyricFrame(
-      twoLineMode: false,
-      showTranslation: settings.showLyricTranslation,
-      positionOverride: pos,
-      activeIndexOverride: curIdx,
-    );
-    final globalEnabled = settings.enableGlobalStatusBarLyrics;
-    final globalMode = settings.globalStatusLyricMode.id;
-    final lyricLine = globalEnabled && state.lyrics.isNotEmpty && curIdx >= 0
-        ? frame.mainLine
-        : '';
-    final desktopEnabled = settings.desktopLyrics.enabled;
-    final locked = desktopEnabled && settings.desktopLyrics.locked;
+  // ---------------------------------------------------------------------------
+  // Android background mode
+  // ---------------------------------------------------------------------------
 
-    final lyricChanged = curIdx != _lastSyncedLyricIdx ||
-        lyricLine != _lastSyncedGlobalLyricText ||
-        globalEnabled != _lastSyncedGlobalEnabled ||
-        globalMode != _lastSyncedGlobalMode ||
-        desktopEnabled != _lastSyncedDesktopLyricsEnabled ||
-        locked != _lastSyncedLocked;
+  void _bindAndroidBackgroundMode() {
+    _positionSource = MediaKitPositionSource(_mediaKitPlayer!);
+    final bridge = _androidBridge = AndroidNowPlayingBridge(
+      ref,
+      readState: () => state,
+      readPosition: () => _clock.position,
+      lyricsPending: () =>
+          _lyricsPendingKey != null &&
+          _lyricsPendingKey == state.currentSong?.uniqueKey,
+    )..init();
+    listenSelf((_, next) {
+      _clock.setRunning(next.isPlaying && !next.isBuffering);
+      bridge.requestSync();
+    });
+    final visible = AppVisibility.instance.visible;
+    visible.addListener(_onVisibilityChanged);
+    ref.onDispose(() => visible.removeListener(_onVisibilityChanged));
+  }
 
-    final now = DateTime.now();
-    if (!force &&
-        !lyricChanged &&
-        _lastSyncedSongKey == song.uniqueKey &&
-        _lastSyncedPlaying == state.isPlaying &&
-        now.difference(_lastAndroidSync).inSeconds < 4) {
+  bool get _isHidden =>
+      _androidBridge != null && !AppVisibility.instance.visible.value;
+
+  void _onVisibilityChanged() {
+    final visible = AppVisibility.instance.visible.value;
+    unawaited(_positionSource?.setObserved(visible));
+    if (!visible) return;
+    // Show the right place at once; the engine's next report refines it.
+    _syncProgressTrackers(_clock.position);
+  }
+
+  /// Handles the engine's position reports on Android. They arrive far more
+  /// often than the UI can show, and not at all while the app is hidden.
+  void _onEnginePosition(Duration pos) {
+    if (_ignoreEnginePosition) return;
+    _clock.sync(pos);
+    _androidBridge?.checkDrift(pos);
+    if (_isHidden) return;
+    final shown = positionNotifier.value;
+    if (pos >= shown && pos - shown < const Duration(milliseconds: 200)) {
+      _updateLyricIndex(pos);
       return;
     }
-    _lastAndroidSync = now;
-    _lastSyncedSongKey = song.uniqueKey;
-    _lastSyncedPlaying = state.isPlaying;
-    _lastSyncedLyricIdx = curIdx;
-    _lastSyncedGlobalLyricText = lyricLine;
-    _lastSyncedGlobalEnabled = globalEnabled;
-    _lastSyncedGlobalMode = globalMode;
-    _lastSyncedDesktopLyricsEnabled = desktopEnabled;
-    _lastSyncedLocked = locked;
-    unawaited(
-      AndroidAudioService.instance.updateNowPlaying(
-        song: song,
-        isPlaying: state.isPlaying,
-        position: pos,
-        duration: state.duration,
-        lyricLine: lyricLine,
-        globalLyricsEnabled: globalEnabled,
-        globalLyricMode: globalMode,
-        desktopLyricsEnabled: desktopEnabled,
-        desktopLyricsLocked: locked,
-      ),
+    _syncProgressTrackers(pos);
+  }
+
+  /// Without position reports the clock has to be corrected at the moments
+  /// where it may be off: after buffering and shortly after a track starts.
+  Future<void> _resyncHiddenPosition() async {
+    if (!_isHidden || _ignoreEnginePosition) return;
+    final requestId = _playRequestId;
+    final pos = await _positionSource?.read();
+    if (pos == null || requestId != _playRequestId) return;
+    if (state.isBuffering && _mediaKitPlayer?.state.buffering == false) {
+      state = state.copyWith(isBuffering: false);
+    }
+    _clock.sync(pos);
+    _androidBridge?.checkDrift(pos);
+  }
+
+  Future<void> playFromMediaId(String mediaId) async {
+    final found = _androidBridge?.locate(mediaId);
+    if (found == null) return;
+    if (identical(found.songs, state.queue)) {
+      await jumpToIndex(found.index);
+    } else {
+      await _startQueue(found.songs, found.index, null);
+    }
+  }
+
+  Future<void> setCurrentSongLiked(bool liked) async {
+    final song = state.currentSong;
+    if (song == null) return;
+    final session = ref.read(authProvider).sessionFor(song.platform);
+    if (session == null || session.containsLikedSong(song) == liked) return;
+    await ref.read(authProvider.notifier).toggleLikeSong(song);
+  }
+
+  void setSystemLoopMode(int code) {
+    final mode = SystemLoopMode.fromCode(code);
+    if (mode == null) return;
+    _setShuffled(mode == SystemLoopMode.shuffle);
+    state = state.copyWith(
+      repeatMode: mode == SystemLoopMode.single
+          ? PlayRepeatMode.one
+          : PlayRepeatMode.all,
     );
   }
 
@@ -748,23 +812,24 @@ class PlayerNotifier extends Notifier<PlayerState> {
     _subs.add(
       mp.stream.buffering.listen((buffering) {
         state = state.copyWith(isBuffering: buffering);
+        if (!buffering) unawaited(_resyncHiddenPosition());
       }),
     );
     _subs.add(
       mp.stream.position.listen((pos) {
-        _syncProgressTrackers(pos);
-        if (!Platform.isAndroid) {
-          state = state.copyWith(position: pos);
+        if (_androidBridge != null) {
+          _onEnginePosition(pos);
+          return;
         }
+        _syncProgressTrackers(pos);
+        state = state.copyWith(position: pos);
         _onPositionTickForLyrics();
-        _syncAndroidNotification();
       }),
     );
     _subs.add(
       mp.stream.duration.listen((dur) {
         if (dur > Duration.zero) {
           state = state.copyWith(duration: dur);
-          _syncAndroidNotification(force: true);
         }
       }),
     );
@@ -788,15 +853,106 @@ class PlayerNotifier extends Notifier<PlayerState> {
     );
   }
 
-  Future<void> playQueue(List<SongItem> songs, {int initialIndex = 0}) async {
+  /// The songs come from the open page unless [source] says otherwise.
+  Future<void> playQueue(
+    List<SongItem> songs, {
+    int initialIndex = 0,
+    QueueSource? source,
+  }) =>
+      _startQueue(
+        songs,
+        initialIndex,
+        source ?? QueueSource.ofPage(ref.read(navigationProvider)),
+      );
+
+  Future<void> _startQueue(
+    List<SongItem> songs,
+    int initialIndex,
+    QueueSource? source,
+  ) async {
     if (songs.isEmpty) return;
-    final safeIndex = initialIndex.clamp(0, songs.length - 1);
+    var order = (
+      songs: List<SongItem>.from(songs),
+      current: initialIndex.clamp(0, songs.length - 1),
+    );
+    if (state.isShuffled) {
+      _unshuffled = order.songs;
+      order = shuffleQueue(order.songs, order.current);
+    }
     state = state.copyWith(
-      queue: List<SongItem>.from(songs),
-      currentIndex: safeIndex,
+      queue: order.songs,
+      sources: source == null
+          ? const {}
+          : {for (final song in songs) song.uniqueKey: source},
+      currentIndex: order.current,
       clearError: true,
     );
-    await _loadAndPlayIndex(safeIndex);
+    await _loadAndPlayIndex(order.current);
+  }
+
+  /// The order to return to when shuffling ends.
+  List<SongItem> _unshuffled = const [];
+
+  /// Shuffling rearranges the queue itself, so that the list shows what comes
+  /// next and "play next" works as usual.
+  void _setShuffled(bool shuffled) {
+    if (shuffled == state.isShuffled) return;
+    final queue = state.queue;
+    final QueueOrder order;
+    if (shuffled) {
+      _unshuffled = queue;
+      order = shuffleQueue(queue, state.currentIndex);
+    } else {
+      order = restoreQueue(_unshuffled, queue, state.currentIndex);
+      _unshuffled = const [];
+    }
+    state = state.copyWith(
+      isShuffled: shuffled,
+      queue: order.songs,
+      currentIndex: order.current,
+    );
+  }
+
+  /// Takes a song out of the queue. The current one stays.
+  void removeFromQueue(int index) {
+    final current = state.currentIndex;
+    if (index == current || index < 0 || index >= state.queue.length) return;
+    state = state.copyWith(
+      queue: [...state.queue]..removeAt(index),
+      currentIndex: index < current ? current - 1 : current,
+    );
+  }
+
+  /// Empties the queue. What is playing goes on to its end.
+  void clearQueue() {
+    final song = state.currentSong;
+    _unshuffled = const [];
+    state = state.copyWith(
+      queue: [?song],
+      currentIndex: song == null ? -1 : 0,
+    );
+  }
+
+  /// [to] is the position after the song has been taken out.
+  void moveQueueItem(int from, int to) {
+    final length = state.queue.length;
+    if (from == to || from < 0 || from >= length || to < 0 || to >= length) {
+      return;
+    }
+    final order = moveInQueue(
+      (songs: state.queue, current: state.currentIndex),
+      from,
+      to,
+    );
+    state = state.copyWith(queue: order.songs, currentIndex: order.current);
+  }
+
+  /// [PlayerState.sources] with a song that is added from the open page.
+  Map<String, QueueSource> _sourcesWith(SongItem song) {
+    final source = QueueSource.ofPage(ref.read(navigationProvider));
+    return source == null || state.sources.containsKey(song.uniqueKey)
+        ? state.sources
+        : {...state.sources, song.uniqueKey: source};
   }
 
   Future<void> playSong(SongItem song) async {
@@ -809,7 +965,11 @@ class PlayerNotifier extends Notifier<PlayerState> {
     final nextQueue = List<SongItem>.from(state.queue);
     final insertIdx = (state.currentIndex + 1).clamp(0, nextQueue.length);
     nextQueue.insert(insertIdx, song);
-    state = state.copyWith(queue: nextQueue, currentIndex: insertIdx);
+    state = state.copyWith(
+      queue: nextQueue,
+      sources: _sourcesWith(song),
+      currentIndex: insertIdx,
+    );
     await _loadAndPlayIndex(insertIdx);
   }
 
@@ -833,7 +993,11 @@ class PlayerNotifier extends Notifier<PlayerState> {
     }
     final insertIdx = (curIdx + 1).clamp(0, nextQueue.length);
     nextQueue.insert(insertIdx, song);
-    state = state.copyWith(queue: nextQueue, currentIndex: curIdx);
+    state = state.copyWith(
+      queue: nextQueue,
+      sources: _sourcesWith(song),
+      currentIndex: curIdx,
+    );
     return '已将「${song.name}」设为下一首播放';
   }
 
@@ -846,7 +1010,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
       return '「${song.name}」已在待播清单中';
     }
     final nextQueue = List<SongItem>.from(state.queue)..add(song);
-    state = state.copyWith(queue: nextQueue);
+    state = state.copyWith(queue: nextQueue, sources: _sourcesWith(song));
     return '已添加到待播清单';
   }
 
@@ -906,6 +1070,10 @@ class PlayerNotifier extends Notifier<PlayerState> {
     }
   }
 
+  /// Recommendations mix in songs that need a subscription, so a few in a row
+  /// must not stop the music. Beyond that the account or network is at fault.
+  static const int _maxSkippedInRow = 6;
+
   Future<void> _loadAndPlayIndex(int index, {int skipFailures = 0}) async {
     if (_disposedForExit || index < 0 || index >= state.queue.length) return;
     final reqId = ++_playRequestId;
@@ -917,10 +1085,14 @@ class PlayerNotifier extends Notifier<PlayerState> {
       unawaited(AndroidAudioService.instance.requestAudioFocus());
     }
 
+    _ignoreEnginePosition = true;
+    _clock.sync(Duration.zero);
     positionNotifier.value = Duration.zero;
     activeLyricIndexNotifier.value = -1;
 
     final song = state.queue[index];
+    final needsLyrics = !song.isLocal && song.hasIdentity;
+    _lyricsPendingKey = needsLyrics ? song.uniqueKey : null;
     state = state.copyWith(
       currentIndex: index,
       position: Duration.zero,
@@ -933,9 +1105,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
       clearError: true,
     );
 
-    if (!song.isLocal && song.hasIdentity) {
-      unawaited(_loadLyrics(song));
-    }
+    if (needsLyrics) unawaited(_loadLyrics(song));
     pushLyricsSnapshot();
 
     try {
@@ -986,9 +1156,10 @@ class PlayerNotifier extends Notifier<PlayerState> {
       );
       if (info == null) {
         if (state.queue.length > 1 &&
-            skipFailures < 2 &&
+            skipFailures < _maxSkippedInRow &&
             skipFailures + 1 < state.queue.length) {
-          final nextIdx = (index + 1) % state.queue.length;
+          // Not [index]: the queue may have been rearranged meanwhile.
+          final nextIdx = (state.currentIndex + 1) % state.queue.length;
           await _loadAndPlayIndex(nextIdx, skipFailures: skipFailures + 1);
           return;
         }
@@ -1082,7 +1253,6 @@ class PlayerNotifier extends Notifier<PlayerState> {
             );
             state = state.copyWith(clearLoadingStatus: true);
             await _playLocalFile(cachedFile.path);
-            _syncAndroidNotification(force: true);
             ref.recordSongPlayed(song);
             return;
           }
@@ -1096,7 +1266,6 @@ class PlayerNotifier extends Notifier<PlayerState> {
           play: true,
         );
         await _mediaKitPlayer!.setVolume(_effectivePlayerVolume * 100);
-        _syncAndroidNotification(force: true);
         ref.recordSongPlayed(song);
       }
     } on DioException catch (e) {
@@ -1119,6 +1288,17 @@ class PlayerNotifier extends Notifier<PlayerState> {
         clearLoadingStatus: true,
         errorMessage: '播放失败: $e',
       );
+    } finally {
+      if (reqId == _playRequestId) {
+        _ignoreEnginePosition = false;
+        if (_androidBridge != null) {
+          _startupCheckTimer?.cancel();
+          _startupCheckTimer = Timer(
+            const Duration(milliseconds: 1500),
+            () => unawaited(_resyncHiddenPosition()),
+          );
+        }
+      }
     }
   }
 
@@ -1128,7 +1308,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
       if (state.currentSong?.uniqueKey == song.uniqueKey) {
         activeLyricIndexNotifier.value = PlayerState.findLyricIndexAt(
           res.lines,
-          positionNotifier.value,
+          currentPosition,
         );
         state = state.copyWith(
           lyrics: res.lines,
@@ -1136,7 +1316,13 @@ class PlayerNotifier extends Notifier<PlayerState> {
         );
         pushLyricsSnapshot();
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      if (_lyricsPendingKey == song.uniqueKey) {
+        _lyricsPendingKey = null;
+        _androidBridge?.requestSync();
+      }
+    }
   }
 
   void _handleTrackCompleted() {
@@ -1207,6 +1393,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
   }
 
   Future<void> seek(Duration position) async {
+    _clock.sync(position);
     _syncProgressTrackers(position);
     if (!Platform.isAndroid) {
       state = state.copyWith(position: position);
@@ -1224,20 +1411,15 @@ class PlayerNotifier extends Notifier<PlayerState> {
       state = state.copyWith(position: position);
     }
     pushLyricsSnapshot();
-    _syncAndroidNotification(force: true);
   }
 
   Future<void> next() async {
     if (state.queue.isEmpty) return;
     int nextIndex;
-    if (state.isShuffled && state.queue.length > 1) {
-      final rng = Random();
-      do {
-        nextIndex = rng.nextInt(state.queue.length);
-      } while (nextIndex == state.currentIndex);
-    } else if (state.currentIndex + 1 < state.queue.length) {
+    if (state.currentIndex + 1 < state.queue.length) {
       nextIndex = state.currentIndex + 1;
-    } else if (state.repeatMode == PlayRepeatMode.all) {
+    } else if (state.repeatMode == PlayRepeatMode.all ||
+        (state.isShuffled && state.queue.length > 1)) {
       nextIndex = 0;
     } else {
       if (_winMpvPlayer != null) {
@@ -1254,7 +1436,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
   Future<void> previous() async {
     if (state.queue.isEmpty) return;
-    if (positionNotifier.value.inSeconds > 4) {
+    if (currentPosition.inSeconds > 4) {
       await seek(Duration.zero);
       return;
     }
@@ -1303,9 +1485,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
     }
   }
 
-  void toggleShuffle() {
-    state = state.copyWith(isShuffled: !state.isShuffled);
-  }
+  void toggleShuffle() => _setShuffled(!state.isShuffled);
 
   void cycleRepeatMode() {
     final nextMode = switch (state.repeatMode) {
@@ -1314,6 +1494,23 @@ class PlayerNotifier extends Notifier<PlayerState> {
       PlayRepeatMode.one => PlayRepeatMode.off,
     };
     state = state.copyWith(repeatMode: nextMode);
+  }
+
+  /// One button for both settings: the whole list, one song, random order.
+  void cyclePlayMode() {
+    if (state.isShuffled) {
+      _setShuffled(false);
+      state = state.copyWith(repeatMode: PlayRepeatMode.all);
+    } else if (state.repeatMode == PlayRepeatMode.one) {
+      state = state.copyWith(repeatMode: PlayRepeatMode.all);
+      _setShuffled(true);
+    } else {
+      state = state.copyWith(
+        repeatMode: state.repeatMode == PlayRepeatMode.all
+            ? PlayRepeatMode.one
+            : PlayRepeatMode.all,
+      );
+    }
   }
 
   void clearError() {

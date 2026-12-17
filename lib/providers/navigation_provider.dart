@@ -1,6 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/recommend/music_taste.dart';
 import '../models/music_models.dart';
+import 'queue_source.dart';
+import 'recommend_provider.dart';
 
 enum AppSection {
   listenNow,
@@ -18,12 +21,23 @@ enum AppSection {
   album,
   artist,
   settings,
+
+  /// Songs put together by the app, see [SongMix].
+  mix,
+
+  /// Playlists and songs of one [MusicTaste].
+  taste,
 }
 
 enum NavTransition { tab, push, pop }
 
 class NavigationState {
   final AppSection section;
+
+  /// The tab the current page was opened from.
+  final AppSection rootSection;
+  final SongMixKey? selectedMix;
+  final MusicTaste? selectedTaste;
   final MusicPlatform? sectionPlatform;
   final MediaTarget? selectedPlaylistTarget;
   final MediaTarget? selectedAlbumTarget;
@@ -39,6 +53,9 @@ class NavigationState {
 
   const NavigationState({
     this.section = AppSection.listenNow,
+    this.rootSection = AppSection.listenNow,
+    this.selectedMix,
+    this.selectedTaste,
     this.sectionPlatform,
     this.selectedPlaylistTarget,
     this.selectedAlbumTarget,
@@ -73,11 +90,17 @@ class NavigationState {
         AppSection.subscribedAlbums ||
         AppSection.cloudDrive =>
           '${section.name}-${sectionPlatform?.code ?? 'all'}',
+        AppSection.mix =>
+          '${section.name}-${selectedMix?.mix.id}-${selectedMix?.taste?.id}',
+        AppSection.taste => '${section.name}-${selectedTaste?.id}',
         _ => section.name,
       };
 
   NavigationState copyWith({
     AppSection? section,
+    AppSection? rootSection,
+    SongMixKey? selectedMix,
+    MusicTaste? selectedTaste,
     MusicPlatform? sectionPlatform,
     bool clearSectionPlatform = false,
     MediaTarget? selectedPlaylistTarget,
@@ -94,6 +117,9 @@ class NavigationState {
   }) {
     return NavigationState(
       section: section ?? this.section,
+      rootSection: rootSection ?? this.rootSection,
+      selectedMix: selectedMix ?? this.selectedMix,
+      selectedTaste: selectedTaste ?? this.selectedTaste,
       sectionPlatform: clearSectionPlatform
           ? null
           : (sectionPlatform ?? this.sectionPlatform),
@@ -117,6 +143,9 @@ class NavigationNotifier extends Notifier<NavigationState> {
   final List<NavigationState> _history = [];
   int _nextRouteId = 1;
 
+  /// Where the listener left the other tabs: the open page, then its history.
+  final Map<AppSection, (NavigationState, List<NavigationState>)> _tabs = {};
+
   @override
   NavigationState build() => const NavigationState();
 
@@ -127,14 +156,42 @@ class NavigationNotifier extends Notifier<NavigationState> {
     }
   }
 
+  /// Switches to a tab as it was left. On the open tab, returns to its first
+  /// page.
+  void selectTab(AppSection root) {
+    if (state.rootSection == root) {
+      goToSection(root);
+      return;
+    }
+    _tabs[state.rootSection] = (state, List.of(_history));
+    final saved = _tabs.remove(root);
+    if (saved == null) {
+      goToSection(root);
+      return;
+    }
+    final (page, history) = saved;
+    _history
+      ..clear()
+      ..addAll(history);
+    state = page.copyWith(
+      showLyricsOverlay: false,
+      showQueueDrawer: false,
+      transition: NavTransition.tab,
+      searchFocusSeq: state.searchFocusSeq,
+      searchFocusRequested: false,
+    );
+  }
+
   void goToSection(AppSection section, {MusicPlatform? platform}) {
     _history.clear();
     final sameRoot =
         state.section == section && state.sectionPlatform == platform;
     state = state.copyWith(
       section: section,
+      rootSection: section,
       sectionPlatform: platform,
       clearSectionPlatform: platform == null,
+      searchQuery: section == AppSection.search ? '' : null,
       showLyricsOverlay: false,
       canGoBack: false,
       transition: NavTransition.tab,
@@ -162,6 +219,32 @@ class NavigationNotifier extends Notifier<NavigationState> {
     state = state.copyWith(
       sectionPlatform: platform,
       clearSectionPlatform: platform == null,
+    );
+  }
+
+  void openMix(SongMix mix, {MusicTaste? taste}) {
+    _pushHistory();
+    state = state.copyWith(
+      section: AppSection.mix,
+      selectedMix: (mix: mix, taste: taste),
+      showLyricsOverlay: false,
+      canGoBack: true,
+      transition: NavTransition.push,
+      searchFocusRequested: false,
+      routeId: _nextRouteId++,
+    );
+  }
+
+  void openTaste(MusicTaste taste) {
+    _pushHistory();
+    state = state.copyWith(
+      section: AppSection.taste,
+      selectedTaste: taste,
+      showLyricsOverlay: false,
+      canGoBack: true,
+      transition: NavTransition.push,
+      searchFocusRequested: false,
+      routeId: _nextRouteId++,
     );
   }
 
@@ -289,6 +372,7 @@ class NavigationNotifier extends Notifier<NavigationState> {
     final changedSection = state.section != AppSection.search;
     state = state.copyWith(
       section: AppSection.search,
+      rootSection: AppSection.search,
       showLyricsOverlay: false,
       canGoBack: false,
       transition: NavTransition.tab,
@@ -326,6 +410,26 @@ class NavigationNotifier extends Notifier<NavigationState> {
       transition: NavTransition.pop,
       searchFocusRequested: false,
     );
+  }
+
+  /// Goes to the page a song in the queue came from.
+  void openSource(QueueSource source) {
+    toggleLyricsOverlay(false);
+    if (QueueSource.ofPage(state) == source) return;
+    final target = source.target;
+    final mix = source.mix;
+    switch (source.section) {
+      case AppSection.playlist when target != null:
+        openPlaylistTarget(target);
+      case AppSection.album when target != null:
+        openAlbumTarget(target);
+      case AppSection.artist when target != null:
+        openArtistTarget(target);
+      case AppSection.mix when mix != null:
+        openMix(mix.mix, taste: mix.taste);
+      default:
+        pushSection(source.section);
+    }
   }
 
   void toggleLyricsOverlay([bool? value]) {

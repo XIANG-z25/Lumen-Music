@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderSliverFixedExtentList;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../models/music_models.dart';
@@ -8,11 +9,16 @@ import '../../providers/library_provider.dart';
 import '../../providers/local_music_provider.dart';
 import '../../providers/navigation_provider.dart';
 import '../../providers/player_provider.dart';
+import '../../providers/recommend_provider.dart';
 import '../../theme/apple_music_theme.dart';
+import '../widgets/action_buttons.dart';
 import '../widgets/album_art.dart';
 import '../widgets/artist_links.dart';
+import '../widgets/page_back_button.dart';
+import '../widgets/page_backdrop.dart';
 import '../widgets/platform_badge.dart';
 import '../widgets/route_scroll_scope.dart';
+import '../widgets/save_actions.dart';
 import '../widgets/song_context_menu.dart';
 import '../widgets/song_row.dart';
 
@@ -55,12 +61,31 @@ class PlaylistDetailPage extends ConsumerWidget {
               : (tracks.isNotEmpty ? tracks.first.coverUrl : ''),
           metaLine: [
             if (pl.creatorName.isNotEmpty) pl.creatorName,
-            '${tracks.length} 首歌曲',
+            if (!isMobileUi(context)) '${tracks.length} 首歌曲',
           ].join(' • '),
           description: pl.description,
           descriptionLabel: '歌单简介',
           tracks: tracks,
           removablePlaylist: removablePlaylist,
+          // The answer lacks what the app knows from the link, like whether
+          // this is a chart.
+          savablePlaylist: authState.isOwnPlaylist(target)
+              ? null
+              : PlaylistItem(
+                  id: target.id,
+                  name: pl.name,
+                  coverImgUrl: pl.coverImgUrl,
+                  description: pl.description,
+                  trackCount: tracks.length,
+                  playCount: pl.playCount,
+                  creatorName: pl.creatorName,
+                  creatorUserId: pl.creatorUserId,
+                  platform: target.platform,
+                  sourceId: target.sourceId,
+                  dirId: target.dirId,
+                  listId: target.listId,
+                  isChart: target.isChart,
+                ),
         );
       },
     );
@@ -96,7 +121,7 @@ class AlbumDetailPage extends ConsumerWidget {
               : (tracks.isNotEmpty ? tracks.first.coverUrl : ''),
           metaLine: [
             if (album.publishYear.isNotEmpty) '${album.publishYear} 年',
-            '${tracks.length} 首歌曲',
+            if (!isMobileUi(context)) '${tracks.length} 首歌曲',
             if (album.company.isNotEmpty) album.company,
           ].join(' • '),
           artists: album.artists,
@@ -110,8 +135,63 @@ class AlbumDetailPage extends ConsumerWidget {
   }
 }
 
+/// Songs chosen by the app, such as the taste mix or the daily picks.
+class SongMixPage extends ConsumerWidget {
+  final SongMixKey mixKey;
+
+  const SongMixPage({super.key, required this.mixKey});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final value = ref.watch(songMixProvider(mixKey));
+    final tracks = value.value;
+    if (tracks == null) {
+      return Column(
+        children: [
+          Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: responsiveHorizontalPadding(context),
+            ),
+            child: const PageBackButton(),
+          ),
+          Expanded(
+            child: Center(
+              child: value.hasError
+                  ? TextButton(
+                      onPressed: () => refreshRecommendations(ref),
+                      child: const Text('没有加载出来，点按重试'),
+                    )
+                  : const CupertinoActivityIndicator(radius: 14),
+            ),
+          ),
+        ],
+      );
+    }
+    final source = switch (mixKey) {
+      (mix: SongMix.taste, taste: _) =>
+        ref.watch(tastesProvider).map((t) => t.label).join(' · '),
+      (mix: SongMix.daily, taste: _) => '根据你的听歌记录，每天更新',
+      (mix: SongMix.newReleases, taste: final taste) =>
+        taste == null || taste.isLanguage ? '最新发行' : '热门歌曲',
+    };
+    return _TrackCollectionDetailView(
+      title: songMixTitle(mixKey),
+      coverUrl: tracks.firstOrNull?.coverUrl ?? '',
+      metaLine: isMobileUi(context)
+          ? source
+          : '$source • ${tracks.length} 首歌曲',
+      description: '',
+      tracks: tracks,
+      saveName: datedName(songMixTitle(mixKey)),
+      onRefresh: mixKey.mix == SongMix.daily
+          ? null
+          : () => ref.read(recommendSeedProvider.notifier).refresh(),
+    );
+  }
+}
+
 class _TrackCollectionDetailView extends ConsumerWidget {
-  final MusicPlatform platform;
+  final MusicPlatform? platform;
   final String title;
   final String coverUrl;
   final String metaLine;
@@ -122,8 +202,17 @@ class _TrackCollectionDetailView extends ConsumerWidget {
   final List<SongItem> tracks;
   final PlaylistItem? removablePlaylist;
 
+  /// Somebody else's playlist, which can be added to the library as it is.
+  final PlaylistItem? savablePlaylist;
+
+  /// Name for a playlist made of these songs, the [title] by default.
+  final String? saveName;
+
+  /// Replaces the songs with other ones. Offered as a button when set.
+  final VoidCallback? onRefresh;
+
   const _TrackCollectionDetailView({
-    required this.platform,
+    this.platform,
     required this.title,
     required this.coverUrl,
     required this.metaLine,
@@ -133,6 +222,9 @@ class _TrackCollectionDetailView extends ConsumerWidget {
     this.descriptionLabel = '简介',
     required this.tracks,
     this.removablePlaylist,
+    this.savablePlaylist,
+    this.saveName,
+    this.onRefresh,
   });
 
   Widget _buildMetaHeader(
@@ -150,7 +242,7 @@ class _TrackCollectionDetailView extends ConsumerWidget {
         style: TextStyle(
           fontSize: fontSize,
           fontWeight: FontWeight.w500,
-          color: p.accent,
+          color: p.textSecondary,
         ),
       );
     }
@@ -188,6 +280,49 @@ class _TrackCollectionDetailView extends ConsumerWidget {
     );
   }
 
+  void _play(WidgetRef ref, {required bool shuffled}) => ref
+      .read(playerProvider.notifier)
+      .playQueue(shuffled ? (tracks.toList()..shuffle()) : tracks);
+
+  Widget _buildActions(BuildContext context, WidgetRef ref) {
+    final playlist = savablePlaylist;
+    final actions = [
+      if (playlist != null)
+        _SavePlaylistPill(playlist: playlist, songs: tracks),
+      if (tracks.isNotEmpty)
+        ActionPill(
+          icon: CupertinoIcons.text_badge_plus,
+          label: '全部收藏',
+          onTap: () => showSaveSongsSheet(
+            context,
+            ref,
+            songs: tracks,
+            suggestedName: saveName ?? title,
+          ),
+        ),
+      if (onRefresh != null)
+        ActionPill(
+          icon: CupertinoIcons.refresh,
+          label: '换一批',
+          onTap: onRefresh!,
+        ),
+    ];
+    if (!isMobileUi(context)) {
+      return Wrap(spacing: 10, runSpacing: 10, children: actions);
+    }
+    if (actions.length == 1) {
+      return Center(child: SizedBox(width: 190, child: actions.single));
+    }
+    return Row(
+      children: [
+        for (final (i, action) in actions.indexed) ...[
+          if (i > 0) const SizedBox(width: 12),
+          Expanded(child: action),
+        ],
+      ],
+    );
+  }
+
   Widget _buildIntroPreview(BuildContext context, ThemePalette p, bool isCompact) {
     final subtitle = [
       if (artists.isNotEmpty) artists.map((a) => a.name).join(' / ')
@@ -203,52 +338,33 @@ class _TrackCollectionDetailView extends ConsumerWidget {
         );
 
     if (isCompact) {
-      return GestureDetector(
-        onTap: openFull,
-        child: Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: p.surfaceCard,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: p.divider),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Text(
-                    descriptionLabel,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: p.textPrimary,
-                    ),
+      final style = TextStyle(fontSize: 12.5, color: p.textSecondary);
+      return Semantics(
+        button: true,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: openFull,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Flexible(
+                  child: Text(
+                    description.replaceAll(RegExp(r'\s+'), ' ').trim(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: style,
                   ),
-                  const Spacer(),
-                  Text(
-                    '查看全文 ›',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: p.accent,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Text(
-                description,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  color: p.textSecondary,
-                  height: 1.45,
                 ),
-              ),
-            ],
+                const SizedBox(width: 3),
+                Icon(
+                  CupertinoIcons.chevron_right,
+                  size: 11,
+                  color: p.textTertiary,
+                ),
+              ],
+            ),
           ),
         ),
       );
@@ -296,57 +412,47 @@ class _TrackCollectionDetailView extends ConsumerWidget {
     final downloadedKeys = ref.watch(downloadedSongKeysProvider);
     final isCompact = isMobileUi(context);
     final hPad = responsiveHorizontalPadding(context);
-    final bottomPad = isCompact ? 136.0 : 48.0;
+    final bottomPad = isCompact ? kMobileBarsExtent : 48.0;
 
-    return CustomScrollView(
+    final currentIndex = currentSongKey == null
+        ? -1
+        : tracks.indexWhere((song) => song.uniqueKey == currentSongKey);
+    // Set while the list is built, which is before anyone can tap the button.
+    late BuildContext listContext;
+
+    final page = CustomScrollView(
       key: RouteStorageScope.scrollKey(context, 'collection'),
       slivers: [
-        if (canGoBack)
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(isCompact ? 8 : 28, 12, hPad, 0),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed: () =>
-                      ref.read(navigationProvider.notifier).goBack(),
-                  icon: Icon(
-                    CupertinoIcons.chevron_back,
-                    size: 16,
-                    color: p.accent,
-                  ),
-                  label: Text(
-                    '返回',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                      color: p.accent,
-                    ),
-                  ),
-                ),
-              ),
-            ),
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: hPad),
+            child: const PageBackButton(),
           ),
+        ),
         SliverToBoxAdapter(
           child: Padding(
             padding: EdgeInsets.fromLTRB(
               hPad,
               canGoBack ? 8 : 24,
               hPad,
-              20,
+              isCompact ? 14 : 20,
             ),
             child: isCompact
                 ? Column(
                     children: [
                       AlbumArt(
                         url: coverUrl,
-                        size: 200,
-                        borderRadius: 14,
+                        size: (MediaQuery.sizeOf(context).width * 0.64)
+                            .clamp(160.0, 300.0),
+                        borderRadius: 18,
                         withShadow: true,
                       ),
-                      const SizedBox(height: 16),
-                      PlatformLabelChip(platform: platform, compact: true),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 18),
+                      if (platform != null &&
+                          PlatformBadgeScope.shows(context, platform!)) ...[
+                        PlatformLabelChip(platform: platform!, compact: true),
+                        const SizedBox(height: 8),
+                      ],
                       Text(
                         title,
                         maxLines: 2,
@@ -371,67 +477,8 @@ class _TrackCollectionDetailView extends ConsumerWidget {
                         const SizedBox(height: 10),
                         _buildIntroPreview(context, p, true),
                       ],
-                      const SizedBox(height: 18),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: FilledButton.icon(
-                              onPressed: tracks.isEmpty
-                                  ? null
-                                  : () => ref
-                                      .read(playerProvider.notifier)
-                                      .playQueue(tracks, initialIndex: 0),
-                              icon: const Icon(
-                                CupertinoIcons.play_fill,
-                                size: 15,
-                              ),
-                              label: const Text('播放'),
-                              style: FilledButton.styleFrom(
-                                backgroundColor: p.accent,
-                                foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 12,
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: FilledButton.icon(
-                              onPressed: tracks.isEmpty
-                                  ? null
-                                  : () {
-                                      final shuffled = List.of(tracks)
-                                        ..shuffle();
-                                      ref
-                                          .read(playerProvider.notifier)
-                                          .playQueue(
-                                            shuffled,
-                                            initialIndex: 0,
-                                          );
-                                    },
-                              icon: const Icon(
-                                CupertinoIcons.shuffle,
-                                size: 15,
-                              ),
-                              label: const Text('随机播放'),
-                              style: FilledButton.styleFrom(
-                                backgroundColor: p.surfaceElevated,
-                                foregroundColor: p.accent,
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 12,
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
+                      const SizedBox(height: 16),
+                      _buildActions(context, ref),
                     ],
                   )
                 : Row(
@@ -448,8 +495,10 @@ class _TrackCollectionDetailView extends ConsumerWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            PlatformLabelChip(platform: platform),
-                            const SizedBox(height: 8),
+                            if (platform != null) ...[
+                              PlatformLabelChip(platform: platform!),
+                              const SizedBox(height: 8),
+                            ],
                             Text(
                               title,
                               maxLines: 2,
@@ -479,9 +528,7 @@ class _TrackCollectionDetailView extends ConsumerWidget {
                                 FilledButton.icon(
                                   onPressed: tracks.isEmpty
                                       ? null
-                                      : () => ref
-                                          .read(playerProvider.notifier)
-                                          .playQueue(tracks, initialIndex: 0),
+                                      : () => _play(ref, shuffled: false),
                                   icon: const Icon(
                                     CupertinoIcons.play_fill,
                                     size: 15,
@@ -503,16 +550,7 @@ class _TrackCollectionDetailView extends ConsumerWidget {
                                 FilledButton.icon(
                                   onPressed: tracks.isEmpty
                                       ? null
-                                      : () {
-                                          final shuffled = List.of(tracks)
-                                            ..shuffle();
-                                          ref
-                                              .read(playerProvider.notifier)
-                                              .playQueue(
-                                                shuffled,
-                                                initialIndex: 0,
-                                              );
-                                        },
+                                      : () => _play(ref, shuffled: true),
                                   icon: const Icon(
                                     CupertinoIcons.shuffle,
                                     size: 15,
@@ -532,6 +570,8 @@ class _TrackCollectionDetailView extends ConsumerWidget {
                                 ),
                               ],
                             ),
+                            const SizedBox(height: 14),
+                            _buildActions(context, ref),
                           ],
                         ),
                       ),
@@ -600,7 +640,14 @@ class _TrackCollectionDetailView extends ConsumerWidget {
                       ],
                     ),
                   ),
-                Divider(color: p.divider, height: 1),
+                if (isCompact)
+                  _PlayAllRow(
+                    songs: tracks,
+                    onPlay: () => _play(ref, shuffled: false),
+                    onShuffle: () => _play(ref, shuffled: true),
+                  )
+                else
+                  Divider(color: p.divider, height: 1),
                 const SizedBox(height: 6),
               ],
             ),
@@ -611,6 +658,7 @@ class _TrackCollectionDetailView extends ConsumerWidget {
           sliver: SongSliverList(
             itemCount: tracks.length,
             itemBuilder: (context, index) {
+              listContext = context;
               final song = tracks[index];
               final isCurrent = currentSongKey == song.uniqueKey;
               final isLiked = authState.isSongLiked(song);
@@ -654,6 +702,210 @@ class _TrackCollectionDetailView extends ConsumerWidget {
           ),
         ),
       ],
+    );
+    return BackdropCover(
+      url: coverUrl,
+      child: !isCompact || currentIndex < 0
+          ? page
+          : Stack(
+              children: [
+                page,
+                Positioned(
+                  right: 18,
+                  bottom: kMobileBarsExtent - 30,
+                  child: _LocateButton(
+                    onTap: () => _scrollToSong(listContext, currentIndex),
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+
+  /// [row] is any built row of the list.
+  void _scrollToSong(BuildContext row, int index) {
+    if (!row.mounted) return;
+    final list = row.findAncestorRenderObjectOfType<RenderSliverFixedExtentList>();
+    if (list == null) return;
+    final position = Scrollable.of(row).position;
+    final top = list.constraints.precedingScrollExtent +
+        index * songRowExtent(row) -
+        position.viewportDimension * 0.3;
+    position.animateTo(
+      top.clamp(position.minScrollExtent, position.maxScrollExtent),
+      duration: const Duration(milliseconds: 420),
+      curve: Curves.easeOutCubic,
+    );
+  }
+}
+
+/// Finds the current song in a long list.
+class _LocateButton extends StatelessWidget {
+  final VoidCallback onTap;
+
+  const _LocateButton({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return Semantics(
+      button: true,
+      label: '定位到正在播放',
+      child: Material(
+        color: p.barBg,
+        shape: CircleBorder(side: BorderSide(color: p.barEdge)),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: SizedBox.square(
+            dimension: 42,
+            child: Icon(
+              Icons.my_location_rounded,
+              size: 19,
+              color: p.textPrimary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PlayAllRow extends StatelessWidget {
+  final List<SongItem> songs;
+  final VoidCallback onPlay;
+  final VoidCallback onShuffle;
+
+  const _PlayAllRow({
+    required this.songs,
+    required this.onPlay,
+    required this.onShuffle,
+  });
+
+  String get _summary {
+    final total = songs.fold(Duration.zero, (sum, song) => sum + song.duration);
+    final hours = total.inHours;
+    final minutes = total.inMinutes % 60;
+    return [
+      '${songs.length}首',
+      if (total.inMinutes > 0)
+        hours > 0 ? '$hours小时$minutes分钟' : '$minutes分钟',
+    ].join(' · ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final enabled = songs.isNotEmpty;
+    return Opacity(
+      opacity: enabled ? 1 : 0.45,
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              button: true,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: enabled ? onPlay : null,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    children: [
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: p.accentGradient,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const SizedBox.square(
+                          dimension: 46,
+                          child: Padding(
+                            // The triangle only looks centred off-centre.
+                            padding: EdgeInsets.only(left: 2),
+                            child: Icon(
+                              CupertinoIcons.play_fill,
+                              size: 20,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 13),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '播放全部',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w700,
+                                color: p.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              _summary,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: p.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: '随机播放',
+            onPressed: enabled ? onShuffle : null,
+            icon: Icon(CupertinoIcons.shuffle, size: 21, color: p.textPrimary),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Adds the playlist to the library, like the same button in the official apps.
+class _SavePlaylistPill extends ConsumerStatefulWidget {
+  final PlaylistItem playlist;
+  final List<SongItem> songs;
+
+  const _SavePlaylistPill({required this.playlist, required this.songs});
+
+  @override
+  ConsumerState<_SavePlaylistPill> createState() => _SavePlaylistPillState();
+}
+
+class _SavePlaylistPillState extends ConsumerState<_SavePlaylistPill> {
+  bool _busy = false;
+
+  Future<void> _toggle() async {
+    setState(() => _busy = true);
+    await togglePlaylistSaved(
+      context,
+      ref,
+      widget.playlist,
+      loadSongs: () async => widget.songs,
+    );
+    if (mounted) setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final saved = ref.watch(
+      authProvider.select((a) => a.isPlaylistSaved(widget.playlist.toTarget())),
+    );
+    return ActionPill(
+      icon: saved ? CupertinoIcons.heart_fill : CupertinoIcons.heart,
+      label: saved ? '已收藏' : '收藏歌单',
+      active: saved,
+      busy: _busy,
+      onTap: _toggle,
     );
   }
 }

@@ -140,6 +140,10 @@ class AndroidAudioService {
     required Future<void> Function() onPrevious,
     required Future<void> Function(Duration position) onSeekTo,
     Future<void> Function(bool ducked)? onAudioFocusDuck,
+    Future<List<Map<String, Object?>>> Function(String list)? onBrowse,
+    Future<void> Function(String mediaId)? onPlayFromMediaId,
+    Future<void> Function(bool liked)? onSetLiked,
+    void Function(int loopMode)? onSetLoopMode,
   }) {
     if (!Platform.isAndroid || _initialized) return;
     _initialized = true;
@@ -162,6 +166,14 @@ class AndroidAudioService {
           if (onAudioFocusDuck != null) {
             await onAudioFocusDuck(call.arguments == true);
           }
+        case 'browse':
+          return await onBrowse?.call(call.arguments.toString());
+        case 'playFromMediaId':
+          await onPlayFromMediaId?.call(call.arguments.toString());
+        case 'setLiked':
+          await onSetLiked?.call(call.arguments == true);
+        case 'setLoopMode':
+          onSetLoopMode?.call((call.arguments as num?)?.toInt() ?? 0);
         case 'openNowPlaying':
           final handler = _onOpenNowPlaying;
           if (handler != null) {
@@ -176,22 +188,13 @@ class AndroidAudioService {
         case 'audioDevicesChanged':
           _onAudioDevicesChanged?.call();
       }
+      return null;
     });
   }
 
-  Future<void> requestAudioFocus() async {
-    if (!Platform.isAndroid) return;
-    try {
-      await _channel.invokeMethod<void>('requestAudioFocus');
-    } catch (_) {}
-  }
+  Future<void> requestAudioFocus() => _invoke('requestAudioFocus');
 
-  Future<void> abandonAudioFocus() async {
-    if (!Platform.isAndroid) return;
-    try {
-      await _channel.invokeMethod<void>('abandonAudioFocus');
-    } catch (_) {}
-  }
+  Future<void> abandonAudioFocus() => _invoke('abandonAudioFocus');
 
   Future<List<AudioOutputDevice>> getAudioOutputDevices() async {
     if (!Platform.isAndroid) return const [];
@@ -239,43 +242,20 @@ class AndroidAudioService {
     }
   }
 
-  Future<void> updateNowPlaying({
-    required SongItem song,
-    required bool isPlaying,
-    required Duration position,
-    required Duration duration,
-    String lyricLine = '',
-    bool globalLyricsEnabled = false,
-    String globalLyricMode = 'subtitle',
-    bool desktopLyricsEnabled = false,
-    bool desktopLyricsLocked = false,
-  }) async {
-    if (!Platform.isAndroid) return;
-    try {
-      await _channel.invokeMethod<void>('updateNowPlaying', {
-        'songId': song.id,
-        'title': song.name,
-        'artist': song.artistNames,
-        'album': song.album.name,
-        'coverUrl': song.coverUrl,
-        'isPlaying': isPlaying,
-        'positionMs': position.inMilliseconds,
-        'durationMs': duration.inMilliseconds,
-        'lyricLine': lyricLine,
-        'globalLyricsEnabled': globalLyricsEnabled,
-        'globalLyricMode': globalLyricMode,
-        'desktopLyricsEnabled': desktopLyricsEnabled,
-        'desktopLyricsLocked': desktopLyricsLocked,
-      });
-    } catch (_) {}
-  }
+  /// Sends the current track and playback state; see `NowPlaying.kt` for keys.
+  Future<void> updateNowPlaying(Map<String, Object?> fields) =>
+      _invoke('updateNowPlaying', fields);
 
-  Future<void> setRefreshRateMode(RefreshRateMode mode) async {
-    if (!Platform.isAndroid) return;
-    try {
-      await _channel.invokeMethod<void>('setRefreshRateMode', {'mode': mode.id});
-    } catch (_) {}
-  }
+  Future<void> stopService() => _invoke('stopService');
+
+  /// Leaves the app like the Home button, keeping the engine and playback alive.
+  Future<void> moveTaskToBack() => _invoke('moveTaskToBack');
+
+  /// Ends the whole process. Playback must have been disposed already.
+  Future<void> exitApp() => _invoke('exitApp');
+
+  Future<void> setRefreshRateMode(RefreshRateMode mode) =>
+      _invoke('setRefreshRateMode', {'mode': mode.id});
 
   /// Highest refresh rate the display offers at its current resolution.
   Future<double?> maxRefreshRate() async {
@@ -287,10 +267,27 @@ class AndroidAudioService {
     }
   }
 
-  Future<void> stopService() async {
+  /// Whether the system shows its own media card for this app (vivo phones).
+  Future<bool> hasSystemMediaCard() => _ask('hasSystemMediaCard');
+
+  /// Opens the system settings of the line that is left when the notification
+  /// has no player. Returns false if the system has no such page.
+  Future<bool> openQuietNotificationSettings() =>
+      _ask('openQuietNotificationSettings');
+
+  Future<bool> _ask(String method) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>(method) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _invoke(String method, [Object? arguments]) async {
     if (!Platform.isAndroid) return;
     try {
-      await _channel.invokeMethod<void>('stopService');
+      await _channel.invokeMethod<void>(method, arguments);
     } catch (_) {}
   }
 }

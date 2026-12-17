@@ -13,7 +13,9 @@ import '../../providers/navigation_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../theme/apple_music_theme.dart';
+import '../../theme/phone_text_scale.dart';
 import '../widgets/album_art.dart';
+import '../widgets/media_shelf.dart';
 import '../widgets/platform_account_menu.dart';
 import '../widgets/platform_badge.dart';
 import '../widgets/playlist_card.dart';
@@ -94,7 +96,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final p = context.palette;
     final isMobile = isMobileUi(context);
     final hPad = responsiveHorizontalPadding(context);
-    final bottomPad = isMobile ? 136.0 : 48.0;
+    final bottomPad = isMobile ? kMobileBarsExtent : 48.0;
 
     ref.listen<int>(
       navigationProvider.select((s) => s.searchFocusSeq),
@@ -137,9 +139,14 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             displayed.albums.isNotEmpty;
         final showPlaylists = (_categoryFilter == 0 || _categoryFilter == 2) &&
             displayed.playlists.isNotEmpty;
-        final showSongs = _categoryFilter == 0 || _categoryFilter == 1;
-
         final songs = displayed.songs;
+        // Most searches are for a song. On a phone the shelves would push the
+        // songs off the screen, so the best matches come first there.
+        final songsOnTop =
+            isMobile && _categoryFilter == 0 && songs.isNotEmpty;
+        final topSongs = songs.take(5).toList();
+        final showSongs =
+            _categoryFilter == 1 || (_categoryFilter == 0 && !songsOnTop);
         final header = <Widget>[
             _SearchInputBar(
               controller: _controller,
@@ -179,6 +186,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             if (aggregationMode) ...[
               const SizedBox(height: 12),
               SingleChildScrollView(
+                key: const PageStorageKey('search-platforms'),
                 scrollDirection: Axis.horizontal,
                 child: Row(
                   children: [
@@ -194,7 +202,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                       _SearchFilterChip(
                         label: '${platform.code} ${platform.label}',
                         selected: _platformFilter == platform,
-                        accent: Color(platform.colorValue),
+                        accent: p.accent,
                         p: p,
                         onTap: () => setState(() => _platformFilter = platform),
                       ),
@@ -205,6 +213,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             ],
             const SizedBox(height: 10),
             SingleChildScrollView(
+              key: const PageStorageKey('search-types'),
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: [
@@ -250,6 +259,37 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 ],
               ),
             ),
+            if (songsOnTop) ...[
+              const SizedBox(height: 18),
+              Row(
+                children: [
+                  Text(
+                    '单曲',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
+                      color: p.textPrimary,
+                    ),
+                  ),
+                  const Spacer(),
+                  if (songs.length > topSongs.length)
+                    TextButton(
+                      onPressed: () => setState(() => _categoryFilter = 1),
+                      child: Text(
+                        '查看全部',
+                        style: TextStyle(fontSize: 14, color: p.accent),
+                      ),
+                    ),
+                ],
+              ),
+              for (var i = 0; i < topSongs.length; i++)
+                SongTile(
+                  song: topSongs[i],
+                  onTap: () => ref
+                      .read(playerProvider.notifier)
+                      .playQueue(songs, initialIndex: i),
+                ),
+            ],
             if (showArtists) ...[
               const SizedBox(height: 20),
               Text(
@@ -264,6 +304,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               SizedBox(
                 height: isMobile ? 124 : 146,
                 child: ListView.separated(
+                  key: const PageStorageKey('search-artists'),
                   scrollDirection: Axis.horizontal,
                   itemCount: displayed.artists.length,
                   separatorBuilder: (_, _) =>
@@ -302,9 +343,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               const SizedBox(height: 14),
               LayoutBuilder(
                 builder: (context, constraints) {
-                  final textScale = MediaQuery.textScalerOf(context)
-                      .scale(1.0)
-                      .clamp(1.0, 1.4);
+                  final textScale = shelfTextScale(context);
                   final cardWidth = responsiveHorizontalCardWidth(
                     constraints.maxWidth,
                     isMobile: isMobile,
@@ -317,6 +356,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                   return SizedBox(
                     height: shelfHeight,
                     child: ListView.separated(
+                      key: const PageStorageKey('search-albums'),
                       scrollDirection: Axis.horizontal,
                       itemCount: displayed.albums.length,
                       separatorBuilder: (_, _) =>
@@ -357,9 +397,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               const SizedBox(height: 14),
               LayoutBuilder(
                 builder: (context, constraints) {
-                  final textScale = MediaQuery.textScalerOf(context)
-                      .scale(1.0)
-                      .clamp(1.0, 1.4);
+                  final textScale = shelfTextScale(context);
                   final cardWidth = responsiveHorizontalCardWidth(
                     constraints.maxWidth,
                     isMobile: isMobile,
@@ -372,6 +410,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                   return SizedBox(
                     height: shelfHeight,
                     child: ListView.separated(
+                      key: const PageStorageKey('search-playlists'),
                       scrollDirection: Axis.horizontal,
                       itemCount: displayed.playlists.length,
                       separatorBuilder: (_, _) =>
@@ -509,15 +548,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       children: [
         Row(
           children: [
-            Text(
-              '搜索',
-              style: TextStyle(
-                fontSize: 32,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -0.6,
-                color: p.textPrimary,
-              ),
-            ),
+            const PageTitle('搜索'),
             const SizedBox(width: 10),
             GestureDetector(
               onTap: () => showPlatformAccountMenu(context),
@@ -615,14 +646,19 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               ),
             ),
             const SizedBox(width: 8),
-            Text(
-              '实时同步各平台热搜',
-              style: TextStyle(fontSize: 12, color: p.textTertiary),
+            Expanded(
+              child: Text(
+                '实时同步各平台热搜',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, color: p.textTertiary),
+              ),
             ),
           ],
         ),
         const SizedBox(height: 12),
         SingleChildScrollView(
+          key: const PageStorageKey('search-boards'),
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
@@ -638,7 +674,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 _SearchFilterChip(
                   label: '${plat.code} ${plat.shortLabel}热搜',
                   selected: selectedBoardTab == plat,
-                  accent: Color(plat.colorValue),
+                  accent: p.accent,
                   p: p,
                   onTap: () => setState(() => _hotPlatformTab = plat),
                 ),
@@ -706,7 +742,7 @@ class _HistoryChip extends StatelessWidget {
       decoration: BoxDecoration(
         color: p.surfaceCard,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: p.divider),
+        border: Border.all(color: p.outline),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -757,7 +793,7 @@ class _PlatformHotBoardCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.palette;
-    final platColor = Color(platform.colorValue);
+    final platColor = p.accent;
     final hotAsync = ref.watch(platformHotSearchProvider(platform));
 
     return Container(
@@ -765,7 +801,7 @@ class _PlatformHotBoardCard extends ConsumerWidget {
       decoration: BoxDecoration(
         color: p.surfaceCard,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: p.divider),
+        border: Border.all(color: p.outline),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1005,7 +1041,7 @@ class _SearchInputBar extends StatelessWidget {
       decoration: BoxDecoration(
         color: p.surfaceCard,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: p.divider),
+        border: Border.all(color: p.outline),
       ),
       child: TextField(
         controller: controller,
@@ -1256,7 +1292,7 @@ class _SearchFilterChip extends StatelessWidget {
         decoration: BoxDecoration(
           color: selected ? accent : p.surfaceCard,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: selected ? accent : p.divider),
+          border: Border.all(color: selected ? accent : p.outline),
         ),
         child: Text(
           label,

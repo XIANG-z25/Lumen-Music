@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
 
@@ -9,32 +10,39 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/system/android_system_service.dart';
+import '../../models/music_models.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/navigation_provider.dart';
 import '../../providers/player_provider.dart';
+import '../../providers/queue_source.dart';
+import '../../providers/recommend_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../theme/apple_music_theme.dart';
 import '../pages/artist_detail_page.dart';
 import '../pages/browse_page.dart';
 import '../pages/cloud_drive_page.dart';
 import '../pages/created_playlists_page.dart';
-import '../pages/listen_now_page.dart';
 import '../pages/local_music_page.dart';
 import '../pages/login_dialog.dart';
 import '../pages/lyrics_overlay.dart';
+import '../pages/mobile_home_page.dart';
 import '../pages/mobile_library_home_page.dart';
 import '../pages/playlist_detail_page.dart';
 import '../pages/recent_played_page.dart';
 import '../pages/search_page.dart';
 import '../pages/settings_page.dart';
 import '../pages/subscribed_collections_page.dart';
-import '../widgets/adaptive_blur.dart';
+import '../pages/taste_page.dart';
 import '../widgets/album_art.dart';
+import '../widgets/cover_tint.dart';
 import '../widgets/desktop_lyrics_customizer.dart';
+import '../widgets/page_backdrop.dart';
+import '../widgets/platform_badge.dart';
 import '../widgets/queue_drawer.dart';
 import '../widgets/route_scroll_scope.dart';
 import '../widgets/smooth_page_switcher.dart';
+import '../widgets/song_swiper.dart';
 
 class MobileShell extends ConsumerStatefulWidget {
   const MobileShell({super.key});
@@ -71,38 +79,39 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     }
   }
 
-  int _tabIndexFor(AppSection section) {
-    return switch (section) {
-      AppSection.listenNow => 0,
-      AppSection.browse => 1,
-      AppSection.search => 3,
-      AppSection.libraryHome ||
-      AppSection.favorites ||
-      AppSection.createdPlaylists ||
-      AppSection.subscribedPlaylists ||
-      AppSection.subscribedAlbums ||
-      AppSection.recentPlayed ||
-      AppSection.localMusic ||
-      AppSection.cloudDrive ||
-      AppSection.playlist ||
-      AppSection.album ||
-      AppSection.artist ||
-      AppSection.settings =>
-        2,
-    };
+  void _leaveApp() {
+    if (Platform.isAndroid) {
+      // Finishing the activity would tear down the engine that drives playback.
+      unawaited(AndroidAudioService.instance.moveTaskToBack());
+      return;
+    }
+    SystemNavigator.pop();
   }
 
+  static const List<AppSection> _tabs = [
+    AppSection.listenNow,
+    AppSection.browse,
+    AppSection.libraryHome,
+    AppSection.search,
+  ];
+
   void _onSelectTab(int index) {
-    final notifier = ref.read(navigationProvider.notifier);
-    switch (index) {
-      case 0:
-        notifier.goToSection(AppSection.listenNow);
-      case 1:
-        notifier.goToSection(AppSection.browse);
-      case 2:
-        notifier.goToSection(AppSection.libraryHome);
-      case 3:
-        notifier.goToSection(AppSection.search);
+    final nav = ref.read(navigationProvider);
+    if (nav.section == _tabs[index] && !nav.canGoBack) _scrollToTop();
+    ref.read(navigationProvider.notifier).selectTab(_tabs[index]);
+  }
+
+  void _scrollToTop() {
+    final controller = PrimaryScrollController.maybeOf(context);
+    if (controller == null || !controller.hasClients) return;
+    for (final position in controller.positions) {
+      unawaited(
+        position.animateTo(
+          0,
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeOutCubic,
+        ),
+      );
     }
   }
 
@@ -124,7 +133,10 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     if (current != null && current.dailySongs.isNotEmpty) {
       await ref
           .read(playerProvider.notifier)
-          .playQueue(current.dailySongs, initialIndex: 0);
+          .playQueue(
+            current.dailySongs,
+            source: QueueSource.mix(SongMix.daily),
+          );
       if (mounted) showAppToast(context, '开始播放每日推荐');
       return;
     }
@@ -144,7 +156,10 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       if (data.dailySongs.isNotEmpty) {
         await ref
             .read(playerProvider.notifier)
-            .playQueue(data.dailySongs, initialIndex: 0);
+            .playQueue(
+              data.dailySongs,
+              source: QueueSource.mix(SongMix.daily),
+            );
         if (mounted) showAppToast(context, '开始播放每日推荐');
       } else {
         showAppToast(context, '暂无每日推荐歌曲');
@@ -186,6 +201,8 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       nav.selectedPlaylistTarget,
       nav.selectedAlbumTarget,
       nav.selectedArtistTarget,
+      nav.selectedMix,
+      nav.selectedTaste,
     );
     if (_contentIdentity != identity) {
       _contentIdentity = identity;
@@ -201,7 +218,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
 
   Widget _buildMainContent(NavigationState nav) {
     final page = switch (nav.section) {
-      AppSection.listenNow => const ListenNowPage(),
+      AppSection.listenNow => const MobileHomePage(),
       AppSection.browse => const BrowsePage(),
       AppSection.search => SearchPage(query: nav.searchQuery),
       AppSection.libraryHome => const MobileLibraryHomePage(),
@@ -222,10 +239,16 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       AppSection.artist => nav.selectedArtistTarget != null
           ? ArtistDetailPage(target: nav.selectedArtistTarget!)
           : const MobileLibraryHomePage(),
+      AppSection.mix => nav.selectedMix != null
+          ? SongMixPage(mixKey: nav.selectedMix!)
+          : const MobileHomePage(),
+      AppSection.taste => nav.selectedTaste != null
+          ? TastePage(taste: nav.selectedTaste!)
+          : const BrowsePage(),
     };
     return RouteStorageScope(
       routeKey: 'r${nav.routeId}',
-      child: page,
+      child: PageBackdrop(child: page),
     );
   }
 
@@ -255,13 +278,17 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       },
     );
 
-    final tabIndex = _tabIndexFor(nav.section);
+    final tabIndex = math.max(0, _tabs.indexOf(nav.rootSection));
+    final onlyPlatform =
+        ref.watch(settingsProvider.select((s) => s.aggregationMode))
+            ? null
+            : ref.watch(effectivePlatformProvider);
 
     // Uncover in the same frame the sheet starts to close.
     if (!nav.showLyricsOverlay) _playerCoversShell = false;
     final covered = _playerCoversShell;
 
-    return PopScope(
+    final shell = PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
@@ -279,7 +306,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
           notifier.goBack();
           return;
         }
-        SystemNavigator.pop();
+        _leaveApp();
       },
       child: Scaffold(
         backgroundColor: p.windowBg,
@@ -288,21 +315,17 @@ class _MobileShellState extends ConsumerState<MobileShell> {
             Positioned.fill(
               child: _CoveredWhen(
                 covered: covered,
-                child: SafeArea(
-                  bottom: false,
-                  child: PageStorage(
-                    bucket: _pageStorageBucket,
-                    child: SmoothPageSwitcher(
-                      pageKey: ValueKey<String>(nav.contentKey),
-                      transition: nav.transition,
-                      child: _contentFor(nav),
-                    ),
+                child: PageStorage(
+                  bucket: _pageStorageBucket,
+                  child: SmoothPageSwitcher(
+                    pageKey: ValueKey<String>(nav.contentKey),
+                    transition: nav.transition,
+                    child: _contentFor(nav),
                   ),
                 ),
               ),
             ),
 
-            // Bottom floating iOS Apple Music Mini-Player + Frosted Tab Bar
             Positioned(
               left: 0,
               right: 0,
@@ -312,14 +335,41 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                 // Keeps the bars in their own layer: lists scroll beneath them
                 // without re-recording their paint commands.
                 child: RepaintBoundary(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
+                  child: Stack(
                     children: [
-                      if (hasSong) const _MobileMiniPlayerBar(),
-                      _IosBottomTabBar(
-                        currentIndex: tabIndex,
-                        onTap: _onSelectTab,
-                        onDoubleTap: _onDoubleTapTab,
+                      // Lets the page fade out behind the floating bars.
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [
+                                  p.windowBg.withValues(alpha: 0),
+                                  p.windowBg.withValues(alpha: 0.92),
+                                ],
+                                stops: const [0, 0.6],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      // Pages leave a fixed room for the bars.
+                      MediaQuery.withClampedTextScaling(
+                        maxScaleFactor: 1.4,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const SizedBox(height: 26),
+                            if (hasSong) const _MobileMiniPlayerBar(),
+                            _FloatingTabBar(
+                              currentIndex: tabIndex,
+                              onTap: _onSelectTab,
+                              onDoubleTap: _onDoubleTapTab,
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
@@ -338,7 +388,11 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                 startCornerRadius: 26,
                 endCornerRadius: 0,
                 onFullyOpenChanged: _setPlayerCoversShell,
-                child: const LyricsOverlay(),
+                // The player is dark in both themes.
+                child: AnnotatedRegion<SystemUiOverlayStyle>(
+                  value: AppleMusicTheme.systemBars(Brightness.dark),
+                  child: const LyricsOverlay(),
+                ),
               ),
             ),
 
@@ -351,15 +405,16 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                 dismissOnScrimTap: true,
                 enableDragDismiss: true,
                 heightFactor: 0.72,
-                startCornerRadius: 20,
-                endCornerRadius: 20,
-                child: QueueDrawer(darkGlass: nav.showLyricsOverlay),
+                startCornerRadius: 26,
+                endCornerRadius: 26,
+                child: const QueueDrawer(),
               ),
             ),
           ],
         ),
       ),
     );
+    return PlatformBadgeScope(onlyPlatform: onlyPlatform, child: shell);
   }
 }
 
@@ -380,17 +435,17 @@ class _CoveredWhen extends StatelessWidget {
   }
 }
 
-/// Playback progress along the bottom edge of the mini player.
+/// Playback progress around the play button of the mini player.
 ///
-/// The position changes several times per second but moves the bar by only a
-/// pixel or two, so it repaints when the visible width changes and not before.
-class _MiniProgressLine extends StatefulWidget {
+/// The position changes several times per second but moves the ring by less
+/// than a pixel, so it repaints when there is something to see and not before.
+class _MiniProgressRing extends StatefulWidget {
   final ValueListenable<Duration> position;
   final Duration duration;
   final Color trackColor;
   final Color color;
 
-  const _MiniProgressLine({
+  const _MiniProgressRing({
     required this.position,
     required this.duration,
     required this.trackColor,
@@ -398,12 +453,12 @@ class _MiniProgressLine extends StatefulWidget {
   });
 
   @override
-  State<_MiniProgressLine> createState() => _MiniProgressLineState();
+  State<_MiniProgressRing> createState() => _MiniProgressRingState();
 }
 
-class _MiniProgressLineState extends State<_MiniProgressLine> {
-  /// Progress in 1/400ths, roughly one logical pixel on a phone.
-  static const int _steps = 400;
+class _MiniProgressRingState extends State<_MiniProgressRing> {
+  /// About one physical pixel on the ring, so no step is too small to see.
+  static const int _steps = 280;
 
   late final ValueNotifier<int> _step = ValueNotifier(_currentStep());
 
@@ -423,7 +478,7 @@ class _MiniProgressLineState extends State<_MiniProgressLine> {
   }
 
   @override
-  void didUpdateWidget(covariant _MiniProgressLine old) {
+  void didUpdateWidget(covariant _MiniProgressRing old) {
     super.didUpdateWidget(old);
     if (old.position != widget.position) {
       old.position.removeListener(_update);
@@ -443,7 +498,7 @@ class _MiniProgressLineState extends State<_MiniProgressLine> {
   Widget build(BuildContext context) {
     return RepaintBoundary(
       child: CustomPaint(
-        size: const Size(double.infinity, 2),
+        size: const Size.square(28),
         painter: _MiniProgressPainter(_step, widget.trackColor, widget.color),
       ),
     );
@@ -460,18 +515,35 @@ class _MiniProgressPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawRect(Offset.zero & size, Paint()..color = trackColor);
-    final width = size.width * step.value / _MiniProgressLineState._steps;
-    canvas.drawRect(
-      Rect.fromLTWH(0, 0, width, size.height),
-      Paint()..color = color,
-    );
+    final ring = (Offset.zero & size).deflate(1);
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round;
+    canvas.drawOval(ring, paint..color = trackColor);
+    if (step.value > 0) {
+      canvas.drawArc(
+        ring,
+        -math.pi / 2,
+        2 * math.pi * step.value / _MiniProgressRingState._steps,
+        false,
+        paint..color = color,
+      );
+    }
   }
 
   @override
   bool shouldRepaint(_MiniProgressPainter old) =>
       old.step != step || old.trackColor != trackColor || old.color != color;
 }
+
+/// As high as the bar is at its lowest, and not any higher.
+final ButtonStyle _miniButtonStyle = IconButton.styleFrom(
+  fixedSize: const Size(42, 46),
+  minimumSize: Size.zero,
+  padding: EdgeInsets.zero,
+  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+);
 
 class _MobileMiniPlayerBar extends ConsumerWidget {
   const _MobileMiniPlayerBar();
@@ -480,152 +552,102 @@ class _MobileMiniPlayerBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.palette;
     final song = ref.watch(playerProvider.select((s) => s.currentSong));
+    final index = ref.watch(playerProvider.select((s) => s.currentIndex));
+    final queue = ref.watch(playerProvider.select((s) => s.queue));
     final isPlaying = ref.watch(playerProvider.select((s) => s.isPlaying));
     final isBuffering = ref.watch(playerProvider.select((s) => s.isBuffering));
-    final loadingStatus =
-        ref.watch(playerProvider.select((s) => s.loadingStatus));
-    final inAppGlobalLyricBar =
-        ref.watch(settingsProvider.select((s) => s.enableInAppGlobalLyricBar));
-    final lyrics = ref.watch(playerProvider.select((s) => s.lyrics));
     final duration = ref.watch(playerProvider.select((s) => s.duration));
-    final playerNotifier = ref.read(playerProvider.notifier);
+    // Two lines need a taller bar.
+    final isTall =
+        ref.watch(settingsProvider.select((s) => s.miniPlayerLyrics));
+    final player = ref.read(playerProvider.notifier);
+    final navigation = ref.read(navigationProvider.notifier);
 
     if (song == null) return const SizedBox.shrink();
 
+    // The bar takes on a little of the cover's colour.
+    final tint = ref.watch(coverTintProvider(song.coverUrl)).value;
+    final background = tint == null
+        ? p.barBg
+        : Color.lerp(
+            p.barBg,
+            tint.backdrop(dark: p.isDark),
+            p.isDark ? 0.62 : 0.5,
+          )!;
+
+    // The queue goes round, in both directions.
+    int? neighbour(int step) => queue.length < 2 || index < 0
+        ? null
+        : (index + step) % queue.length;
+    final previous = neighbour(-1);
+    final next = neighbour(1);
+
     return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
       child: GestureDetector(
-        onTap: () =>
-            ref.read(navigationProvider.notifier).toggleLyricsOverlay(true),
-        onHorizontalDragEnd: (details) {
-          final vx = details.primaryVelocity ?? 0;
-          if (vx < -280) {
-            ref.read(playerProvider.notifier).next();
-          } else if (vx > 280) {
-            ref.read(playerProvider.notifier).previous();
-          }
-        },
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: p.isDark ? 0.42 : 0.14),
-                blurRadius: 18,
-                offset: const Offset(0, 6),
-              ),
-            ],
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(14),
-            child: AdaptiveFrostedBlur(
-              sigma: 24,
-              persistent: true,
-              fallbackColor:
-                  p.topBarBg.withValues(alpha: p.isDark ? 0.94 : 0.97),
-              child: Container(
-                color: p.topBarBg.withValues(alpha: p.isDark ? 0.88 : 0.92),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
-                      child: Row(
-                        children: [
-                          AlbumArt(
-                            url: song.coverUrl,
-                            size: 42,
-                            borderRadius: 8,
-                            gapless: true,
-                          ),
-                          const SizedBox(width: 11),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  song.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w600,
-                                    color: p.textPrimary,
-                                  ),
-                                ),
-                                const SizedBox(height: 1),
-                                ValueListenableBuilder<int>(
-                                  valueListenable:
-                                      playerNotifier.activeLyricIndexNotifier,
-                                  builder: (context, idx, _) {
-                                    final lyricLine = (inAppGlobalLyricBar &&
-                                            lyrics.isNotEmpty &&
-                                            idx >= 0 &&
-                                            idx < lyrics.length)
-                                        ? lyrics[idx].text
-                                        : '';
-                                    final subtitleText = loadingStatus ??
-                                        (lyricLine.isNotEmpty
-                                            ? '♪ $lyricLine'
-                                            : song.artistNames);
-                                    final highlight = loadingStatus != null ||
-                                        lyricLine.isNotEmpty;
-                                    return Text(
-                                      subtitleText,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        color: highlight
-                                            ? p.accent
-                                            : p.textSecondary,
-                                      ),
-                                    );
-                                  },
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (isBuffering)
-                            const Padding(
-                              padding: EdgeInsets.symmetric(horizontal: 10),
-                              child: CupertinoActivityIndicator(radius: 9),
-                            )
-                          else
-                            IconButton(
-                              onPressed: () => ref
-                                  .read(playerProvider.notifier)
-                                  .togglePlayPause(),
-                              icon: Icon(
-                                isPlaying
-                                    ? CupertinoIcons.pause_fill
-                                    : CupertinoIcons.play_fill,
-                                size: 22,
-                                color: p.textPrimary,
-                              ),
-                            ),
-                          IconButton(
-                            onPressed: () =>
-                                ref.read(playerProvider.notifier).next(),
-                            icon: Icon(
-                              CupertinoIcons.forward_fill,
-                              size: 20,
-                              color: p.textPrimary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    _MiniProgressLine(
-                      position: playerNotifier.positionNotifier,
-                      duration: duration,
-                      trackColor: p.divider,
-                      color: p.accent,
-                    ),
-                  ],
+        onTap: () => navigation.toggleLyricsOverlay(true),
+        child: _FloatingBar(
+          radius: 29,
+          color: background,
+          child: Padding(
+            padding: EdgeInsets.only(left: isTall ? 8 : 5, right: 6),
+            child: Row(
+              children: [
+                Expanded(
+                  child: SongSwiper(
+                    song: song,
+                    index: index,
+                    previous: previous == null ? null : queue[previous],
+                    next: next == null ? null : queue[next],
+                    onPrevious: () =>
+                        unawaited(player.jumpToIndex(previous ?? index)),
+                    onNext: () => unawaited(player.jumpToIndex(next ?? index)),
+                    builder: (song, {required isCurrent}) =>
+                        _MiniSong(song: song, isCurrent: isCurrent),
+                  ),
                 ),
-              ),
+                const SizedBox(width: 4),
+                IconButton(
+                  tooltip: isPlaying ? '暂停' : '播放',
+                  onPressed: () => player.togglePlayPause(),
+                  style: _miniButtonStyle,
+                  icon: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      _MiniProgressRing(
+                        position: player.positionNotifier,
+                        duration: duration,
+                        trackColor: p.textPrimary.withValues(alpha: 0.16),
+                        color: p.accent,
+                      ),
+                      if (isBuffering)
+                        const CupertinoActivityIndicator(radius: 6)
+                      else
+                        Padding(
+                          // The triangle only looks centred off-centre.
+                          padding: EdgeInsets.only(left: isPlaying ? 0 : 2),
+                          child: Icon(
+                            isPlaying
+                                ? CupertinoIcons.pause_fill
+                                : CupertinoIcons.play_fill,
+                            size: 13,
+                            color: p.textPrimary,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: '待播清单',
+                  onPressed: () => navigation.toggleQueueDrawer(true),
+                  style: _miniButtonStyle,
+                  icon: Icon(
+                    Icons.queue_music_rounded,
+                    size: 24,
+                    color: p.textPrimary,
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -634,22 +656,156 @@ class _MobileMiniPlayerBar extends ConsumerWidget {
   }
 }
 
-class _IosBottomTabBar extends StatefulWidget {
+/// Cover and name of a song in the bar at the bottom.
+class _MiniSong extends ConsumerWidget {
+  final SongItem song;
+  final bool isCurrent;
+
+  const _MiniSong({required this.song, required this.isCurrent});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.palette;
+    final showLyrics =
+        ref.watch(settingsProvider.select((s) => s.miniPlayerLyrics));
+    final status = isCurrent
+        ? ref.watch(playerProvider.select((s) => s.loadingStatus))
+        : null;
+    final secondary = TextStyle(
+      fontSize: 12.5,
+      fontWeight: FontWeight.w400,
+      // Readable on every cover colour.
+      color: p.textPrimary.withValues(alpha: 0.65),
+    );
+    final name = Text.rich(
+      TextSpan(
+        text: song.name,
+        children: [
+          TextSpan(
+            text: '  ·  ${status ?? song.artistNames}',
+            style: secondary,
+          ),
+        ],
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: 15,
+        fontWeight: FontWeight.w500,
+        color: p.textPrimary,
+      ),
+    );
+    return Row(
+      children: [
+        Padding(
+          padding: EdgeInsets.symmetric(vertical: showLyrics ? 7 : 5),
+          child: AlbumArt(
+            url: song.coverUrl,
+            size: showLyrics ? 42 : 36,
+            borderRadius: 21,
+            gapless: isCurrent,
+          ),
+        ),
+        const SizedBox(width: 11),
+        Expanded(
+          child: !showLyrics
+              ? name
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    name,
+                    if (isCurrent) _MiniLyric(style: secondary),
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+class _MiniLyric extends ConsumerWidget {
+  final TextStyle style;
+
+  const _MiniLyric({required this.style});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final lyrics = ref.watch(playerProvider.select((s) => s.lyrics));
+    if (lyrics.isEmpty) return const SizedBox.shrink();
+    return ValueListenableBuilder<int>(
+      valueListenable:
+          ref.read(playerProvider.notifier).activeLyricIndexNotifier,
+      builder: (context, index, _) => Text(
+        index >= 0 && index < lyrics.length ? lyrics[index].text : '',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: style,
+      ),
+    );
+  }
+}
+
+/// Rounded bar that hovers above the page.
+class _FloatingBar extends StatelessWidget {
+  final double radius;
+  final Color color;
+  final Widget child;
+
+  const _FloatingBar({
+    required this.radius,
+    required this.color,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final shape = BorderRadius.circular(radius);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: shape,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: p.isDark ? 0.45 : 0.10),
+            blurRadius: 22,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: shape,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 420),
+          curve: Curves.easeOutCubic,
+          decoration: BoxDecoration(color: color),
+          foregroundDecoration: BoxDecoration(
+            borderRadius: shape,
+            border: Border.all(color: p.barEdge, width: 0.6),
+          ),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+class _FloatingTabBar extends StatefulWidget {
   final int currentIndex;
   final ValueChanged<int> onTap;
   final ValueChanged<int> onDoubleTap;
 
-  const _IosBottomTabBar({
+  const _FloatingTabBar({
     required this.currentIndex,
     required this.onTap,
     required this.onDoubleTap,
   });
 
   @override
-  State<_IosBottomTabBar> createState() => _IosBottomTabBarState();
+  State<_FloatingTabBar> createState() => _FloatingTabBarState();
 }
 
-class _IosBottomTabBarState extends State<_IosBottomTabBar> {
+class _FloatingTabBarState extends State<_FloatingTabBar> {
   int? _lastTappedIndex;
   DateTime? _lastTapTime;
 
@@ -673,63 +829,96 @@ class _IosBottomTabBarState extends State<_IosBottomTabBar> {
   Widget build(BuildContext context) {
     final p = context.palette;
     const items = [
-      (icon: CupertinoIcons.play_circle_fill, label: '现在就听'),
-      (icon: CupertinoIcons.square_grid_2x2_fill, label: '浏览'),
+      (icon: CupertinoIcons.house_fill, label: '主页'),
+      (icon: CupertinoIcons.square_grid_2x2_fill, label: '新发现'),
       (icon: CupertinoIcons.music_albums_fill, label: '资料库'),
       (icon: CupertinoIcons.search, label: '搜索'),
     ];
 
-    return AdaptiveFrostedBlur(
-      sigma: 24,
-      persistent: true,
-      fallbackColor: p.sidebarBg.withValues(alpha: p.isDark ? 0.95 : 0.98),
-      child: Container(
-        decoration: BoxDecoration(
-          color: p.sidebarBg.withValues(alpha: p.isDark ? 0.88 : 0.94),
-          border: Border(top: BorderSide(color: p.divider)),
-        ),
-        child: SafeArea(
-          top: false,
-          child: SizedBox(
-            height: 56,
-            child: Row(
-              children: [
-                for (var i = 0; i < items.length; i++)
-                  Expanded(
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => _handleTabTap(i),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            items[i].icon,
-                            size: 22,
-                            color: i == widget.currentIndex
-                                ? p.accent
-                                : p.textSecondary,
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            items[i].label,
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: i == widget.currentIndex
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
-                              color: i == widget.currentIndex
-                                  ? p.accent
-                                  : p.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
+    final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(14, 0, 14, math.max(10, bottomInset)),
+      child: _FloatingBar(
+        radius: 31,
+        color: p.barBg,
+        child: SizedBox(
+          height: 62,
+          child: Stack(
+            children: [
+              AnimatedAlign(
+                duration: const Duration(milliseconds: 280),
+                curve: Curves.easeOutCubic,
+                alignment: Alignment(
+                  widget.currentIndex * 2 / (items.length - 1) - 1,
+                  0,
+                ),
+                child: FractionallySizedBox(
+                  widthFactor: 1 / items.length,
+                  child: Container(
+                    margin: const EdgeInsets.all(5),
+                    decoration: BoxDecoration(
+                      color: p.accent.withValues(alpha: p.isDark ? 0.18 : 0.12),
+                      borderRadius: BorderRadius.circular(26),
                     ),
                   ),
-              ],
-            ),
+                ),
+              ),
+              Row(
+                children: [
+                  for (final (i, item) in items.indexed)
+                    Expanded(
+                      child: _TabItem(
+                        icon: item.icon,
+                        label: item.label,
+                        selected: i == widget.currentIndex,
+                        onTap: () => _handleTabTap(i),
+                      ),
+                    ),
+                ],
+              ),
+            ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _TabItem extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _TabItem({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final color = selected ? p.accent : p.textSecondary;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(icon, size: 23, color: color),
+          const SizedBox(height: 2),
+          Text(
+            label,
+            maxLines: 1,
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+              color: color,
+            ),
+          ),
+        ],
       ),
     );
   }

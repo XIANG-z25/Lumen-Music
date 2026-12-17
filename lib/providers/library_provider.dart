@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/api/music_platform_service.dart';
 import '../core/api/netease_client.dart';
+import '../core/recommend/song_mixer.dart';
 import '../models/music_models.dart';
 import 'auth_provider.dart';
 import 'settings_provider.dart';
@@ -9,12 +10,10 @@ import 'settings_provider.dart';
 class ListenNowData {
   final List<PlaylistItem> personalizedPlaylists;
   final List<SongItem> dailySongs;
-  final List<SongItem> newSongs;
 
   const ListenNowData({
     required this.personalizedPlaylists,
     required this.dailySongs,
-    required this.newSongs,
   });
 }
 
@@ -54,6 +53,19 @@ List<T> _interleaveLists<T>(List<List<T>> lists) {
   return out;
 }
 
+/// Artists the listener does not want to be recommended, as [artistKey]s.
+final mutedArtistKeysProvider = Provider<Set<String>>((ref) {
+  // Compared as text: loading the settings creates an equal but new list, which
+  // must not send every request again.
+  final names =
+      ref.watch(settingsProvider.select((s) => s.mutedArtists.join('\n')));
+  return {
+    for (final name in names.split('\n'))
+      if (name.isNotEmpty) artistKey(name),
+  };
+});
+
+/// What the platforms recommend for the logged-in accounts.
 final listenNowProvider = FutureProvider<ListenNowData>((ref) async {
   final aggregationMode =
       ref.watch(settingsProvider.select((s) => s.aggregationMode));
@@ -69,6 +81,10 @@ final listenNowProvider = FutureProvider<ListenNowData>((ref) async {
   final loggedIn = ref.watch(loggedInPlatformsProvider);
   final activePlatform = ref.watch(effectivePlatformProvider);
   final service = MusicPlatformService.instance;
+  final muted = ref.watch(mutedArtistKeysProvider);
+  // Platforms tend to send several songs by the same artist in a row.
+  List<SongItem> spread(List<List<SongItem>> sources) =>
+      mixSongs(sources, muted: muted, keepRest: true);
 
   if (!aggregationMode) {
     final playlistsFuture = service
@@ -77,21 +93,10 @@ final listenNowProvider = FutureProvider<ListenNowData>((ref) async {
     final dailyFuture = loggedIn.contains(activePlatform)
         ? service.getDailySongs(activePlatform).catchError((_) => <SongItem>[])
         : Future.value(<SongItem>[]);
-    final newSongsFuture = activePlatform == MusicPlatform.netease
-        ? NeteaseClient.instance
-            .getPersonalizedNewSongs(limit: 12)
-            .catchError((_) => <SongItem>[])
-        : service.getDailySongs(activePlatform).catchError((_) => <SongItem>[]);
-
-    final results = await Future.wait([
-      playlistsFuture,
-      dailyFuture,
-      newSongsFuture,
-    ]);
+    final (playlists, daily) = await (playlistsFuture, dailyFuture).wait;
     return ListenNowData(
-      personalizedPlaylists: results[0] as List<PlaylistItem>,
-      dailySongs: results[1] as List<SongItem>,
-      newSongs: results[2] as List<SongItem>,
+      personalizedPlaylists: playlists,
+      dailySongs: spread([daily]),
     );
   }
 
@@ -117,17 +122,10 @@ final listenNowProvider = FutureProvider<ListenNowData>((ref) async {
 
   final allPlaylists = await Future.wait(recFutures);
   final allDaily = await Future.wait(dailyFutures);
-  final newSongs = loggedIn.contains(MusicPlatform.netease) ||
-          loggedIn.isEmpty
-      ? await NeteaseClient.instance
-          .getPersonalizedNewSongs(limit: 12)
-          .catchError((_) => <SongItem>[])
-      : <SongItem>[];
 
   return ListenNowData(
     personalizedPlaylists: _interleaveLists(allPlaylists),
-    dailySongs: _interleaveLists(allDaily),
-    newSongs: newSongs,
+    dailySongs: spread(allDaily),
   );
 });
 

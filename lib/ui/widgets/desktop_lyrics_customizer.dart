@@ -151,7 +151,7 @@ class DesktopAndGlobalLyricsPanel extends ConsumerWidget {
         return StatefulBuilder(
           builder: (ctx, setState) {
             return AlertDialog(
-              backgroundColor: p.accent,
+              backgroundColor: ThemePalette.ink,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
               ),
@@ -230,8 +230,8 @@ class DesktopAndGlobalLyricsPanel extends ConsumerWidget {
                     Navigator.of(ctx).pop();
                   },
                   style: FilledButton.styleFrom(
-                    backgroundColor: Colors.white,
-                    foregroundColor: p.accent,
+                    backgroundColor: p.accent,
+                    foregroundColor: Colors.white,
                   ),
                   child: const Text(
                     '应用',
@@ -727,8 +727,12 @@ class DesktopAndGlobalLyricsPanel extends ConsumerWidget {
           subtitle: Platform.isWindows
               ? '浏览其他页面时，顶部播放控制栏实时滚动显示当前歌词'
               : '浏览歌单或资料库时，底部迷你播放条实时同步显示当前歌词',
-          value: settings.enableInAppGlobalLyricBar,
-          onChanged: notifier.setEnableInAppGlobalLyricBar,
+          value: isMobileUi(context)
+              ? settings.miniPlayerLyrics
+              : settings.enableInAppGlobalLyricBar,
+          onChanged: isMobileUi(context)
+              ? notifier.setMiniPlayerLyrics
+              : notifier.setEnableInAppGlobalLyricBar,
         ),
         Divider(color: p.divider, height: 1),
         _ToggleTile(

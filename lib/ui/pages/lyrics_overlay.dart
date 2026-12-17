@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -5,12 +6,14 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../models/music_models.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/navigation_provider.dart';
 import '../../providers/player_provider.dart';
+import '../../providers/queue_source.dart';
 import '../../providers/settings_provider.dart';
 import '../../theme/apple_music_theme.dart';
 import '../widgets/adaptive_blur.dart';
@@ -18,7 +21,9 @@ import '../widgets/album_art.dart';
 import '../widgets/artist_links.dart';
 import '../widgets/blurred_artwork.dart';
 import '../widgets/platform_badge.dart';
+import '../widgets/save_actions.dart';
 import '../widgets/song_context_menu.dart';
+import '../widgets/vinyl_record.dart';
 import 'login_dialog.dart';
 
 class LyricsOverlay extends ConsumerStatefulWidget {
@@ -263,53 +268,41 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
           SafeArea(
             child: Column(
               children: [
-                // Top close bar
-                Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    24,
-                    MediaQuery.sizeOf(context).width < 720 ? 10 : 16,
-                    24,
-                    MediaQuery.sizeOf(context).width < 720 ? 4 : 8,
-                  ),
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      if (MediaQuery.sizeOf(context).width < 720)
-                        Container(
-                          width: 38,
-                          height: 4.5,
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.36),
-                            borderRadius: BorderRadius.circular(3),
-                          ),
-                        ),
-                      Row(
-                        children: [
-                          const Spacer(),
-                          IconButton(
-                            tooltip: '收起歌词视图',
-                            onPressed: () => ref
-                                .read(navigationProvider.notifier)
-                                .toggleLyricsOverlay(false),
-                            icon: Container(
-                              width: 36,
-                              height: 36,
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.14),
-                                shape: BoxShape.circle,
-                              ),
-                              child: const Icon(
-                                CupertinoIcons.chevron_down,
-                                color: Colors.white,
-                                size: 18,
-                              ),
+                if (MediaQuery.sizeOf(context).width < 720)
+                  _MobileTopBar(song: song)
+                else
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      24,
+                      16,
+                      24,
+                      8,
+                    ),
+                    child: Row(
+                      children: [
+                        const Spacer(),
+                        IconButton(
+                          tooltip: '收起歌词视图',
+                          onPressed: () => ref
+                              .read(navigationProvider.notifier)
+                              .toggleLyricsOverlay(false),
+                          icon: Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.14),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              CupertinoIcons.chevron_down,
+                              color: Colors.white,
+                              size: 18,
                             ),
                           ),
-                        ],
-                      ),
-                    ],
+                        ),
+                      ],
+                    ),
                   ),
-                ),
                 Expanded(
                   child: song == null
                       ? const Center(
@@ -350,8 +343,9 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
   Widget _buildLikeButton(
     BuildContext context,
     ThemePalette p,
-    SongItem song,
-  ) {
+    SongItem song, {
+    double size = 24,
+  }) {
     return Consumer(
       builder: (context, ref, _) {
         final isPlatformLoggedIn = song.isLocal
@@ -389,6 +383,7 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
                   },
             icon: Icon(
               isLiked ? CupertinoIcons.heart_fill : CupertinoIcons.heart,
+              size: size,
               color: isLiked ? p.accent : Colors.white70,
             ),
           ),
@@ -400,83 +395,53 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
   Widget _buildProgressSlider() =>
       const RepaintBoundary(child: _ProgressSlider());
 
-  Widget _buildTransportRow(
-    ThemePalette p, {
-    bool showModes = false,
-  }) {
+  Widget _buildTransportRow() {
     return Consumer(
       builder: (context, ref, _) {
         final isPlaying =
             ref.watch(playerProvider.select((s) => s.isPlaying));
-        final isShuffled =
-            ref.watch(playerProvider.select((s) => s.isShuffled));
-        final repeatMode =
-            ref.watch(playerProvider.select((s) => s.repeatMode));
-        final repeatIcon = switch (repeatMode) {
-          PlayRepeatMode.off => CupertinoIcons.repeat,
-          PlayRepeatMode.all => CupertinoIcons.repeat,
-          PlayRepeatMode.one => CupertinoIcons.repeat_1,
-        };
         return Row(
           mainAxisAlignment: MainAxisAlignment.spaceEvenly,
           children: [
-            if (showModes)
-              IconButton(
-                onPressed: () =>
-                    ref.read(playerProvider.notifier).toggleShuffle(),
-                icon: Icon(
-                  CupertinoIcons.shuffle,
-                  size: 20,
-                  color: isShuffled ? p.accent : Colors.white60,
-                ),
-              ),
             IconButton(
+              tooltip: '上一首',
               onPressed: () => ref.read(playerProvider.notifier).previous(),
               icon: const Icon(
                 CupertinoIcons.backward_fill,
-                size: 30,
+                size: 34,
                 color: Colors.white,
               ),
             ),
             IconButton(
+              tooltip: isPlaying ? '暂停' : '播放',
               onPressed: () =>
                   ref.read(playerProvider.notifier).togglePlayPause(),
               icon: Icon(
                 isPlaying
                     ? CupertinoIcons.pause_fill
                     : CupertinoIcons.play_fill,
-                size: 42,
+                size: 50,
                 color: Colors.white,
               ),
             ),
             IconButton(
+              tooltip: '下一首',
               onPressed: () => ref.read(playerProvider.notifier).next(),
               icon: const Icon(
                 CupertinoIcons.forward_fill,
-                size: 30,
+                size: 34,
                 color: Colors.white,
               ),
             ),
-            if (showModes)
-              IconButton(
-                onPressed: () =>
-                    ref.read(playerProvider.notifier).cycleRepeatMode(),
-                icon: Icon(
-                  repeatIcon,
-                  size: 20,
-                  color: repeatMode != PlayRepeatMode.off
-                      ? p.accent
-                      : Colors.white60,
-                ),
-              ),
           ],
         );
       },
     );
   }
 
-  Future<void> _showMobileQualitySheet(
+  static Future<void> _showMobileQualitySheet(
     BuildContext context,
+    WidgetRef ref,
     AudioQuality preferredQuality,
   ) async {
     await showModalBottomSheet<void>(
@@ -734,7 +699,8 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
           mainAxisSize: MainAxisSize.min,
           children: [
             GestureDetector(
-              onTap: () => _showMobileQualitySheet(context, preferredQuality),
+              onTap: () =>
+                  _showMobileQualitySheet(context, ref, preferredQuality),
               child: Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 10,
@@ -822,6 +788,11 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
     );
   }
 
+  void _toggleLyrics() => setState(() {
+        _showLyricsMobile = !_showLyricsMobile;
+        if (_showLyricsMobile) _resetLyricScrollTracking();
+      });
+
   Widget _buildMobilePortraitView(
     BuildContext context,
     ThemePalette p,
@@ -829,19 +800,13 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
     BoxConstraints constraints,
   ) {
     final isCompactWindow = constraints.maxHeight < 540;
-    final artSize = math
-        .min(
-          constraints.maxWidth - (isCompactWindow ? 88 : 64),
-          constraints.maxHeight * (isCompactWindow ? 0.34 : 0.42),
-        )
-        .clamp(88.0, 320.0);
-
+    final gap = isCompactWindow ? 2.0 : 10.0;
     return Padding(
       padding: EdgeInsets.fromLTRB(
         isCompactWindow ? 18 : 24,
         0,
         isCompactWindow ? 18 : 24,
-        isCompactWindow ? 8 : 16,
+        isCompactWindow ? 4 : 10,
       ),
       child: Column(
         children: [
@@ -850,219 +815,266 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
               duration: const Duration(milliseconds: 260),
               switchInCurve: Curves.easeOutCubic,
               switchOutCurve: Curves.easeInCubic,
-              transitionBuilder: (child, animation) {
-                return FadeTransition(
-                  opacity: animation,
-                  child: ScaleTransition(
-                    scale: Tween<double>(begin: 0.96, end: 1.0)
-                        .animate(animation),
-                    child: child,
-                  ),
-                );
-              },
-              child: !_showLyricsMobile
-                  ? Column(
-                      key: const ValueKey('mobile-cover-view'),
-                      children: [
-                        const Spacer(),
-                        _buildAnimatedArtwork(
-                          url: song.coverUrl,
-                          size: artSize,
-                          borderRadius: isCompactWindow ? 12 : 16,
-                          pausedScale: 0.92,
-                        ),
-                        const Spacer(),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Flexible(
-                                        child: Text(
-                                          song.name,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: isCompactWindow ? 17 : 21,
-                                            fontWeight: FontWeight.w700,
-                                            color: Colors.white,
-                                          ),
-                                        ),
-                                      ),
-                                      if (!song.isLocal) ...[
-                                        const SizedBox(width: 8),
-                                        PlatformBadge(
-                                          platform: song.platform,
-                                          compact: true,
-                                          solid: true,
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                  const SizedBox(height: 3),
-                                  ArtistLinksText(
-                                    artists: song.artists,
-                                    fallbackText: song.artistNames,
-                                    style: TextStyle(
-                                      fontSize: isCompactWindow ? 13 : 15,
-                                      color: Colors.white.withValues(alpha: 0.78),
-                                    ),
-                                    onArtistTap: song.isLocal
-                                        ? null
-                                        : (artist) => ref
-                                            .read(navigationProvider.notifier)
-                                            .openArtistItem(artist),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            _buildLikeButton(context, p, song),
-                            Builder(
-                              builder: (btnCtx) => IconButton(
-                                onPressed: () {
-                                  final box =
-                                      btnCtx.findRenderObject() as RenderBox?;
-                                  final pos = box != null
-                                      ? box.localToGlobal(
-                                          Offset(
-                                            box.size.width / 2,
-                                            box.size.height,
-                                          ),
-                                        )
-                                      : Offset.zero;
-                                  showSongContextMenu(
-                                    context: context,
-                                    ref: ref,
-                                    globalPosition: pos,
-                                    song: song,
-                                  );
-                                },
-                                icon: const Icon(
-                                  CupertinoIcons.ellipsis_circle,
-                                  color: Colors.white70,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        SizedBox(height: isCompactWindow ? 6 : 14),
-                        _buildProgressSlider(),
-                        SizedBox(height: isCompactWindow ? 2 : 10),
-                        _buildTransportRow(p, showModes: true),
-                        SizedBox(height: isCompactWindow ? 2 : 10),
-                      ],
-                    )
-                  : Column(
+              child: _showLyricsMobile
+                  ? KeyedSubtree(
                       key: const ValueKey('mobile-lyrics-view'),
-                      children: [
-                        Row(
-                          children: [
-                            AlbumArt(
-                              url: song.coverUrl,
-                              size: isCompactWindow ? 38 : 46,
-                              borderRadius: 8,
-                              gapless: true,
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    song.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w600,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                  ArtistLinksText(
-                                    artists: song.artists,
-                                    fallbackText: song.artistNames,
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      color: Colors.white70,
-                                    ),
-                                    onArtistTap: song.isLocal
-                                        ? null
-                                        : (artist) => ref
-                                            .read(navigationProvider.notifier)
-                                            .openArtistItem(artist),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            _buildLikeButton(context, p, song),
-                          ],
-                        ),
-                        SizedBox(height: isCompactWindow ? 6 : 12),
-                        Expanded(
-                          child: _buildLyricsList(scaleFactor: 0.88),
-                        ),
-                        SizedBox(height: isCompactWindow ? 4 : 8),
-                        _buildProgressSlider(),
-                        const SizedBox(height: 4),
-                        _buildTransportRow(p),
-                      ],
+                      child: _buildLyricsList(scaleFactor: 0.88),
+                    )
+                  : GestureDetector(
+                      key: const ValueKey('mobile-cover-view'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _toggleLyrics,
+                      onHorizontalDragEnd: (details) {
+                        final velocity = details.primaryVelocity ?? 0;
+                        final player = ref.read(playerProvider.notifier);
+                        if (velocity < -280) unawaited(player.next());
+                        if (velocity > 280) unawaited(player.previous());
+                      },
+                      child: _buildMobileCover(song),
                     ),
             ),
           ),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          SizedBox(height: gap),
+          _buildMobileTitleRow(context, p, song, isCompactWindow),
+          SizedBox(height: isCompactWindow ? 2 : 12),
+          const RepaintBoundary(child: _ProgressSlider(slim: true)),
+          SizedBox(height: gap),
+          _buildMobileTransport(),
+          SizedBox(height: gap),
+          _buildMobileTools(context, p, song),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMobileCover(SongItem song) {
+    return LayoutBuilder(
+      builder: (context, box) => Center(
+        child: Consumer(
+          builder: (context, ref, _) {
+            final vinyl = ref.watch(
+              settingsProvider.select((s) => s.vinylPlayer),
+            );
+            if (!vinyl) {
+              return _buildAnimatedArtwork(
+                url: song.coverUrl,
+                size: math
+                    .min(box.maxWidth - 4, box.maxHeight * 0.92)
+                    .clamp(60.0, 420.0),
+                borderRadius: 18,
+                pausedScale: 0.84,
+              );
+            }
+            return VinylRecord(
+              url: song.coverUrl,
+              isPlaying: ref.watch(playerProvider.select((s) => s.isPlaying)),
+              size: math
+                  .min(box.maxWidth, box.maxHeight / VinylRecord.aspect)
+                  .clamp(60.0, 420.0),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMobileTitleRow(
+    BuildContext context,
+    ThemePalette p,
+    SongItem song,
+    bool isCompactWindow,
+  ) {
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              IconButton(
-                tooltip: _showLyricsMobile ? '返回封面' : '显示歌词',
-                onPressed: () => setState(() {
-                  _showLyricsMobile = !_showLyricsMobile;
-                  if (_showLyricsMobile) {
-                    _resetLyricScrollTracking();
-                  }
-                }),
-                icon: Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: _showLyricsMobile
-                        ? Colors.white.withValues(alpha: 0.25)
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(10),
+              Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      song.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: isCompactWindow ? 17 : 21,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
                   ),
-                  child: Icon(
-                    CupertinoIcons.quote_bubble_fill,
-                    size: 20,
-                    color: _showLyricsMobile ? Colors.white : Colors.white60,
-                  ),
-                ),
+                  if (!song.isLocal &&
+                      PlatformBadgeScope.shows(context, song.platform)) ...[
+                    const SizedBox(width: 8),
+                    PlatformBadge(
+                      platform: song.platform,
+                      compact: true,
+                      solid: true,
+                    ),
+                  ],
+                ],
               ),
-              Expanded(
-                child: Center(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: _buildQualityAndChannelPills(context),
-                  ),
+              const SizedBox(height: 4),
+              ArtistLinksText(
+                artists: song.artists,
+                fallbackText: song.artistNames,
+                style: TextStyle(
+                  fontSize: isCompactWindow ? 13 : 15,
+                  color: Colors.white.withValues(alpha: 0.7),
                 ),
-              ),
-              IconButton(
-                tooltip: '待播清单',
-                onPressed: () {
-                  ref
-                      .read(navigationProvider.notifier)
-                      .toggleQueueDrawer(true);
-                },
-                icon: const Icon(
-                  CupertinoIcons.list_bullet,
-                  size: 20,
-                  color: Colors.white70,
-                ),
+                onArtistTap: song.isLocal
+                    ? null
+                    : (artist) => ref
+                        .read(navigationProvider.notifier)
+                        .openArtistItem(artist),
               ),
             ],
           ),
-        ],
-      ),
+        ),
+        const SizedBox(width: 8),
+        _buildLikeButton(context, p, song, size: 27),
+        IconButton(
+          tooltip: '收藏到歌单',
+          onPressed: song.isLocal
+              ? null
+              : () => showSaveSongsSheet(
+                    context,
+                    ref,
+                    songs: [song],
+                    suggestedName: datedName('我的歌单'),
+                  ),
+          icon: const Icon(
+            CupertinoIcons.folder_badge_plus,
+            size: 25,
+            color: Colors.white70,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMobileTransport() {
+    return Consumer(
+      builder: (context, ref, _) {
+        final (isPlaying, isShuffled, repeatMode) = ref.watch(
+          playerProvider.select(
+            (s) => (s.isPlaying, s.isShuffled, s.repeatMode),
+          ),
+        );
+        final player = ref.read(playerProvider.notifier);
+        final (modeIcon, modeLabel) = switch (repeatMode) {
+          _ when isShuffled => (CupertinoIcons.shuffle, '随机播放'),
+          PlayRepeatMode.one => (CupertinoIcons.repeat_1, '单曲循环'),
+          PlayRepeatMode.all => (CupertinoIcons.repeat, '列表循环'),
+          PlayRepeatMode.off => (CupertinoIcons.arrow_right_to_line, '不循环'),
+        };
+        Widget button(
+          String tooltip,
+          IconData icon,
+          double size,
+          VoidCallback onPressed, {
+          Color color = Colors.white,
+        }) =>
+            IconButton(
+              tooltip: tooltip,
+              onPressed: onPressed,
+              icon: Icon(icon, size: size, color: color),
+            );
+        return Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            button(
+              modeLabel,
+              modeIcon,
+              24,
+              player.cyclePlayMode,
+              color: Colors.white70,
+            ),
+            button('上一首', CupertinoIcons.backward_end_fill, 29, player.previous),
+            button(
+              isPlaying ? '暂停' : '播放',
+              isPlaying ? CupertinoIcons.pause_fill : CupertinoIcons.play_fill,
+              52,
+              player.togglePlayPause,
+            ),
+            button('下一首', CupertinoIcons.forward_end_fill, 29, player.next),
+            button(
+              '待播清单',
+              Icons.queue_music_rounded,
+              29,
+              () => ref
+                  .read(navigationProvider.notifier)
+                  .toggleQueueDrawer(true),
+              color: Colors.white70,
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// What is needed less often, small and out of the way.
+  Widget _buildMobileTools(BuildContext context, ThemePalette p, SongItem song) {
+    Widget tool(
+      String tooltip,
+      IconData icon,
+      VoidCallback? onPressed, {
+      bool active = false,
+    }) =>
+        IconButton(
+          tooltip: tooltip,
+          onPressed: onPressed,
+          icon: Icon(
+            icon,
+            size: 21,
+            color: active
+                ? p.accentSoft
+                : Colors.white.withValues(alpha: onPressed == null ? 0.25 : 0.6),
+          ),
+        );
+    final openAlbum = song.isLocal || !song.album.hasIdentity
+        ? null
+        : () => ref
+            .read(navigationProvider.notifier)
+            .openSource(QueueSource.album(song.album));
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Consumer(
+          builder: (context, ref, _) {
+            final (kind, label) = ref.watch(
+              playerProvider.select(
+                (s) => (s.selectedAudioDeviceKind, s.selectedAudioDeviceLabel),
+              ),
+            );
+            return tool(
+              '播放渠道：${_channelChipLabel(kind, label)}',
+              kind == AudioOutputKind.speaker || kind == AudioOutputKind.auto
+                  ? CupertinoIcons.device_phone_portrait
+                  : _audioOutputIcon(kind),
+              () => _showAudioChannelSheet(context),
+            );
+          },
+        ),
+        tool(
+          _showLyricsMobile ? '返回封面' : '显示歌词',
+          CupertinoIcons.quote_bubble,
+          _toggleLyrics,
+          active: _showLyricsMobile,
+        ),
+        tool('查看专辑', CupertinoIcons.smallcircle_fill_circle, openAlbum),
+        tool(
+          '更多操作',
+          CupertinoIcons.ellipsis,
+          () => showSongContextMenu(
+            context: context,
+            ref: ref,
+            globalPosition: Offset.zero,
+            song: song,
+          ),
+        ),
+      ],
     );
   }
 
@@ -1155,7 +1167,7 @@ class _LyricsOverlayState extends ConsumerState<LyricsOverlay> {
                         SizedBox(height: compact ? 12 : 16),
                         _buildProgressSlider(),
                         SizedBox(height: compact ? 12 : 16),
-                        _buildTransportRow(p),
+                        _buildTransportRow(),
                         SizedBox(height: compact ? 10 : 14),
                         Center(
                           child: _buildQualityAndChannelPills(context),
@@ -1419,8 +1431,35 @@ class _LyricLineTileState extends State<_LyricLineTile> {
   }
 }
 
+/// Draws nothing, but makes the thin bar easy to hit with a finger.
+class _SliderTouchArea extends SliderComponentShape {
+  const _SliderTouchArea();
+
+  @override
+  Size getPreferredSize(bool isEnabled, bool isDiscrete) => const Size(0, 34);
+
+  @override
+  void paint(
+    PaintingContext context,
+    Offset center, {
+    required Animation<double> activationAnimation,
+    required Animation<double> enableAnimation,
+    required bool isDiscrete,
+    required TextPainter labelPainter,
+    required RenderBox parentBox,
+    required SliderThemeData sliderTheme,
+    required TextDirection textDirection,
+    required double value,
+    required double textScaleFactor,
+    required Size sizeWithOverflow,
+  }) {}
+}
+
 class _ProgressSlider extends ConsumerStatefulWidget {
-  const _ProgressSlider();
+  /// A thin line with a knob, and the quality between the times.
+  final bool slim;
+
+  const _ProgressSlider({this.slim = false});
 
   @override
   ConsumerState<_ProgressSlider> createState() => _ProgressSliderState();
@@ -1455,9 +1494,17 @@ class _ProgressSliderState extends ConsumerState<_ProgressSlider> {
           children: [
             SliderTheme(
               data: SliderThemeData(
-                trackHeight: 4,
-                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-                overlayShape: SliderComponentShape.noOverlay,
+                trackHeight: widget.slim
+                    ? (_dragValue == null ? 2.5 : 5)
+                    : (_dragValue == null ? 6 : 10),
+                thumbShape: widget.slim
+                    ? RoundSliderThumbShape(
+                        enabledThumbRadius: _dragValue == null ? 4 : 7,
+                        elevation: 0,
+                        pressedElevation: 0,
+                      )
+                    : SliderComponentShape.noThumb,
+                overlayShape: const _SliderTouchArea(),
                 activeTrackColor: Colors.white,
                 inactiveTrackColor: Colors.white.withValues(alpha: 0.22),
                 thumbColor: Colors.white,
@@ -1472,24 +1519,141 @@ class _ProgressSliderState extends ConsumerState<_ProgressSlider> {
                 },
               ),
             ),
-            const SizedBox(height: 6),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                for (final time in [shown, duration])
-                  Text(
-                    formatDuration(time),
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Colors.white60,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
-                  ),
+                _time(shown),
+                if (widget.slim) const _QualityLabel(),
+                _time(duration),
               ],
             ),
           ],
         );
       },
+    );
+  }
+
+  static Widget _time(Duration time) => Text(
+        formatDuration(time),
+        style: const TextStyle(
+          fontSize: 12,
+          color: Colors.white60,
+          fontFeatures: [FontFeature.tabularFigures()],
+        ),
+      );
+}
+
+class _QualityLabel extends ConsumerWidget {
+  const _QualityLabel();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final (actual, preferred) = ref.watch(
+      playerProvider.select((s) => (s.actualQualityLabel, s.preferredQuality)),
+    );
+    return Tooltip(
+      message: '切换音质',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _LyricsOverlayState._showMobileQualitySheet(
+          context,
+          ref,
+          preferred,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+          child: Text(
+            actual ?? preferred.label,
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              color: Colors.white70,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The playlist the song came from, between the buttons to close the player
+/// and to pass the song on.
+class _MobileTopBar extends ConsumerWidget {
+  final SongItem? song;
+
+  const _MobileTopBar({required this.song});
+
+  Future<void> _copyLink(BuildContext context, SongItem song) async {
+    final link = switch (song.platform) {
+      MusicPlatform.netease => 'https://music.163.com/song?id=${song.id}',
+      MusicPlatform.qq =>
+        'https://y.qq.com/n/ryqq/songDetail/${song.sourceId ?? ''}',
+      MusicPlatform.kugou => null,
+    };
+    await Clipboard.setData(
+      ClipboardData(
+        text: ['《${song.name}》- ${song.artistNames}', ?link].join('\n'),
+      ),
+    );
+    if (context.mounted) {
+      showAppToast(context, link == null ? '已复制歌名和歌手' : '已复制歌曲链接');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final song = this.song;
+    final nav = ref.read(navigationProvider.notifier);
+    final source = ref.watch(
+      playerProvider.select((s) => s.sources[s.currentSong?.uniqueKey]),
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: '收起播放页',
+            onPressed: () => nav.toggleLyricsOverlay(false),
+            icon: const Icon(
+              CupertinoIcons.chevron_down,
+              color: Colors.white70,
+              size: 23,
+            ),
+          ),
+          Expanded(
+            child: source == null
+                ? const SizedBox.shrink()
+                : GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => nav.openSource(source),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: Text(
+                        source.title,
+                        maxLines: 1,
+                        textAlign: TextAlign.center,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 14.5,
+                          color: Colors.white70,
+                        ),
+                      ),
+                    ),
+                  ),
+          ),
+          IconButton(
+            tooltip: '复制歌曲链接',
+            onPressed: song == null || song.isLocal
+                ? null
+                : () => _copyLink(context, song),
+            icon: const Icon(
+              CupertinoIcons.arrowshape_turn_up_right,
+              color: Colors.white70,
+              size: 22,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

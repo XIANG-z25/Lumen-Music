@@ -1205,19 +1205,37 @@ class QQMusicClient {
         platform: MusicPlatform.qq,
         isLikedPlaylist: true,
       ),
-      song: song,
+      songs: [song],
       add: like,
     );
   }
 
-  Future<({bool ok, String? error})> manipulatePlaylistTracks({
-    required PlaylistItem playlist,
-    required SongItem song,
-    required bool add,
+  /// Adds somebody else's playlist to the account, or takes it off again.
+  Future<({bool ok, String? error})> setPlaylistSaved(
+    int playlistId, {
+    required bool saved,
   }) async {
     if (!isLoggedIn) {
       return (ok: false, error: '请先登录 QQ 音乐账号');
     }
+    try {
+      final data = await _cgiCall(
+        'music.musicasset.PlaylistFavWrite',
+        saved ? 'FavPlaylist' : 'CancelFavPlaylist',
+        {
+          'uin': '$_musicId',
+          'v_playlistId': [playlistId],
+        },
+      );
+      final ret = _asInt(data['retCode'], -1);
+      if (ret == 0) return (ok: true, error: null);
+      return (ok: false, error: 'QQ 音乐操作失败 ($ret)');
+    } catch (e) {
+      return (ok: false, error: 'QQ 音乐操作失败: $e');
+    }
+  }
+
+  Future<({int id, int type})?> _writableSong(SongItem song) async {
     var songId = song.id;
     var songType = song.songType;
     if (songId <= 0 && (song.sourceId?.isNotEmpty ?? false)) {
@@ -1232,10 +1250,24 @@ class QQMusicClient {
         songType = _asInt(track?['type']);
       } catch (_) {}
     }
-    if (songId <= 0) {
+    if (songId <= 0) return null;
+    return (id: songId, type: songType == 1 ? 0 : songType);
+  }
+
+  Future<({bool ok, String? error})> manipulatePlaylistTracks({
+    required PlaylistItem playlist,
+    required List<SongItem> songs,
+    required bool add,
+  }) async {
+    if (!isLoggedIn) {
+      return (ok: false, error: '请先登录 QQ 音乐账号');
+    }
+    final entries = [
+      for (final song in songs) await _writableSong(song),
+    ].nonNulls;
+    if (entries.isEmpty) {
       return (ok: false, error: '缺少 QQ 音乐歌曲 ID');
     }
-    final writeType = songType == 1 ? 0 : songType;
     try {
       final data = await _cgiCall(
         'music.musicasset.PlaylistDetailWrite',
@@ -1245,7 +1277,7 @@ class QQMusicClient {
           'tid': playlist.isLikedPlaylist ? 0 : playlist.id,
           'bFmtUtf8': true,
           'v_songInfo': [
-            {'songId': songId, 'songType': writeType},
+            for (final e in entries) {'songId': e.id, 'songType': e.type},
           ],
         },
       );
@@ -1836,6 +1868,9 @@ class QQMusicClient {
       sourceId: mid,
       mediaMid: mediaMid,
       songType: _asInt(json['type']),
+      qualityTag: _asInt(fileMap['size_hires']) > 0
+          ? 'Hi-Res'
+          : (_asInt(fileMap['size_flac']) > 0 ? '无损' : null),
     );
   }
 

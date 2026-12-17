@@ -12,6 +12,7 @@ import '../../providers/auth_provider.dart';
 import '../../providers/local_music_provider.dart';
 import '../../providers/navigation_provider.dart';
 import '../../providers/player_provider.dart';
+import '../../providers/settings_provider.dart';
 import '../../theme/apple_music_theme.dart';
 import '../pages/login_dialog.dart';
 import 'album_art.dart';
@@ -466,6 +467,21 @@ Future<void> _showMobileSongActionSheet({
                         toast(res.message);
                       },
                     ),
+                    if (song.artists.firstOrNull?.name case final artist?
+                        when artist.isNotEmpty && artist != '未知歌手')
+                      _MobileActionTile(
+                        icon: CupertinoIcons.hand_thumbsdown,
+                        label: '主页不再推荐 · $artist',
+                        onTap: () {
+                          Navigator.of(sheetCtx).pop();
+                          unawaited(
+                            ref
+                                .read(settingsProvider.notifier)
+                                .setArtistMuted(artist, true),
+                          );
+                          toast('已减少推荐，可在主页的「口味」里恢复');
+                        },
+                      ),
                   ],
                   if ((removablePlaylist != null || removablePlaylistId != null) &&
                       !song.isLocal)
@@ -1206,62 +1222,82 @@ class _ContextMenuTileState extends State<_ContextMenuTile> {
 }
 
 /// Theme-accent dialog to prompt for a new playlist name.
-Future<String?> showCreatePlaylistDialog(BuildContext context) async {
-  final p = context.palette;
-  final ctrl = TextEditingController();
-  try {
-    return await showDialog<String>(
+Future<String?> showCreatePlaylistDialog(
+  BuildContext context, {
+  String initialName = '',
+}) =>
+    showDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: p.accent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        title: const Text(
-          '新建歌单',
-          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
-        ),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          style: const TextStyle(color: Colors.white),
-          cursorColor: Colors.white,
-          decoration: InputDecoration(
-            hintText: '输入歌单名称',
-            hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.72)),
-            filled: true,
-            fillColor: Colors.black.withValues(alpha: 0.22),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
-              borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.35)),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
-              borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.35)),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
-              borderSide: const BorderSide(color: Colors.white, width: 1.5),
-            ),
-          ),
-          onSubmitted: (v) => Navigator.of(dialogContext).pop(v.trim()),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            style: TextButton.styleFrom(foregroundColor: Colors.white),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(ctrl.text.trim()),
-            style: FilledButton.styleFrom(
-              backgroundColor: Colors.white,
-              foregroundColor: p.accent,
-            ),
-            child: const Text('创建', style: TextStyle(fontWeight: FontWeight.w600)),
-          ),
-        ],
-      ),
+      builder: (_) => _CreatePlaylistDialog(initialName: initialName),
     );
-  } finally {
-    ctrl.dispose();
+
+class _CreatePlaylistDialog extends StatefulWidget {
+  final String initialName;
+
+  const _CreatePlaylistDialog({required this.initialName});
+
+  @override
+  State<_CreatePlaylistDialog> createState() => _CreatePlaylistDialogState();
+}
+
+class _CreatePlaylistDialogState extends State<_CreatePlaylistDialog> {
+  // Owned by the dialog: it is still needed while the dialog fades out.
+  late final _name = TextEditingController(text: widget.initialName);
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _submit() => Navigator.of(context).pop(_name.text.trim());
+
+  @override
+  Widget build(BuildContext context) {
+    OutlineInputBorder border(Color color) => OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: color),
+        );
+    return AlertDialog(
+      backgroundColor: ThemePalette.ink,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      title: const Text(
+        '新建歌单',
+        style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+      ),
+      content: TextField(
+        controller: _name,
+        autofocus: true,
+        style: const TextStyle(color: Colors.white),
+        cursorColor: Colors.white,
+        decoration: InputDecoration(
+          hintText: '输入歌单名称',
+          hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.6)),
+          filled: true,
+          fillColor: Colors.black.withValues(alpha: 0.22),
+          border: border(Colors.transparent),
+          enabledBorder: border(Colors.transparent),
+          focusedBorder: border(Colors.white.withValues(alpha: 0.5)),
+        ),
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          style: TextButton.styleFrom(
+            foregroundColor: Colors.white.withValues(alpha: 0.8),
+          ),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          style: FilledButton.styleFrom(
+            backgroundColor: context.palette.accent,
+            foregroundColor: Colors.white,
+          ),
+          child: const Text('创建', style: TextStyle(fontWeight: FontWeight.w600)),
+        ),
+      ],
+    );
   }
 }

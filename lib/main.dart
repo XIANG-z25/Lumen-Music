@@ -2,12 +2,15 @@ import 'dart:io';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:window_manager/legacy.dart';
 
+import 'core/system/system_fonts.dart';
 import 'providers/settings_provider.dart';
 import 'theme/apple_music_theme.dart';
+import 'theme/phone_text_scale.dart';
 import 'ui/shell/desktop_shell.dart';
 import 'ui/shell/mobile_shell.dart';
 
@@ -28,6 +31,9 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   HttpOverrides.global = _MusicHttpOverrides();
   MediaKit.ensureInitialized();
+  // Usually there before the first frame. If not, the text changes over later.
+  await SystemFonts.load()
+      .timeout(const Duration(milliseconds: 350), onTimeout: () {});
 
   if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
     await windowManager.ensureInitialized();
@@ -76,12 +82,17 @@ class LumenMusicApp extends ConsumerWidget {
           PointerDeviceKind.stylus,
         },
       ),
+      // Around the navigator, so that dialogs and sheets are included.
+      builder: (context, child) => PhoneTextScale(child: child!),
       home: LayoutBuilder(
         builder: (context, constraints) {
           if (Platform.isAndroid ||
               Platform.isIOS ||
               constraints.maxWidth < 720) {
-            return const MobileShell();
+            return AnnotatedRegion<SystemUiOverlayStyle>(
+              value: AppleMusicTheme.systemBars(Theme.of(context).brightness),
+              child: const MobileShell(),
+            );
           }
           return const DesktopShell();
         },

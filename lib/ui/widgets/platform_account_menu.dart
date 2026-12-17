@@ -51,8 +51,7 @@ class _MobileAccountMenuSheet extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: p.surfaceCard,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-        border: Border(top: BorderSide(color: p.divider)),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
       ),
       child: SafeArea(
         top: false,
@@ -89,7 +88,7 @@ class _AccountMenuCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: p.surfaceCard,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: p.divider),
+        border: Border.all(color: p.outline),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.35),
@@ -163,11 +162,11 @@ class _AccountMenuBody extends ConsumerWidget {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
               color: p.surfaceElevated,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(16),
               border: Border.all(
                 color: settings.aggregationMode
                     ? p.accent.withValues(alpha: 0.45)
-                    : p.divider,
+                    : p.outline,
               ),
             ),
             child: Row(
@@ -325,7 +324,7 @@ class _PlatformAccountRow extends StatelessWidget {
     return Material(
       type: MaterialType.transparency,
       child: InkWell(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(16),
         onTap: aggregationMode ? null : onSelectPlatform,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -333,11 +332,11 @@ class _PlatformAccountRow extends StatelessWidget {
             color: isActiveSinglePlatform
                 ? accentColor.withValues(alpha: 0.1)
                 : p.surfaceElevated,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(16),
             border: Border.all(
               color: isActiveSinglePlatform
                   ? accentColor.withValues(alpha: 0.55)
-                  : p.divider,
+                  : p.outline,
             ),
           ),
           child: Row(

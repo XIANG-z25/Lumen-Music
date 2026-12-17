@@ -73,6 +73,22 @@ class ArtworkDiskCache {
     } catch (_) {}
   }
 
+  /// Path of the cached file for [url], downloading it with [fetch] if needed.
+  Future<String?> ensureFile(
+    String url,
+    Future<Uint8List> Function() fetch,
+  ) async {
+    final dir = await _resolveDir();
+    if (dir == null || url.isEmpty) return null;
+    final file = File(AppPaths.join(dir.path, _fileName(url)));
+    try {
+      if (!await file.exists()) await write(url, await fetch());
+      return await file.exists() ? file.path : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> remove(String url) async {
     final dir = await _resolveDir();
     if (dir == null) return;

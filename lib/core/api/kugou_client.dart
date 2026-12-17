@@ -1064,14 +1064,14 @@ class KugouClient {
         platform: MusicPlatform.kugou,
         isLikedPlaylist: true,
       ),
-      song: song,
+      songs: [song],
       add: like,
     );
   }
 
   Future<({bool ok, String? error})> manipulatePlaylistTracks({
     required PlaylistItem playlist,
-    required SongItem song,
+    required List<SongItem> songs,
     required bool add,
   }) async {
     if (!isLoggedIn) {
@@ -1083,8 +1083,11 @@ class KugouClient {
     }
     try {
       if (add) {
-        final hash = song.hash ?? song.sourceId ?? '';
-        if (hash.isEmpty) {
+        final entries = [
+          for (final song in songs)
+            if ((song.hash ?? song.sourceId ?? '').isNotEmpty) song,
+        ];
+        if (entries.isEmpty) {
           return (ok: false, error: '酷狗歌曲缺少 hash 标识');
         }
         final ct = (DateTime.now().millisecondsSinceEpoch / 1000).floor();
@@ -1106,17 +1109,18 @@ class KugouClient {
             'slow_upload': 1,
             'scene': 'false;null',
             'data': [
-              {
-                'number': 1,
-                'name': '${song.artistNames} - ${song.name}',
-                'hash': hash,
-                'size': 0,
-                'sort': 0,
-                'timelen': song.duration.inMilliseconds,
-                'bitrate': 0,
-                'album_id': song.album.id,
-                'mixsongid': song.mixSongId,
-              },
+              for (final song in entries)
+                {
+                  'number': 1,
+                  'name': '${song.artistNames} - ${song.name}',
+                  'hash': song.hash ?? song.sourceId,
+                  'size': 0,
+                  'sort': 0,
+                  'timelen': song.duration.inMilliseconds,
+                  'bitrate': 0,
+                  'album_id': song.album.id,
+                  'mixsongid': song.mixSongId,
+                },
             ],
           },
         );
@@ -1128,7 +1132,11 @@ class KugouClient {
           error: res['error']?.toString() ?? '添加到酷狗歌单失败 (${res['error_code']})',
         );
       } else {
-        if (song.fileId <= 0) {
+        final fileIds = [
+          for (final song in songs)
+            if (song.fileId > 0) song.fileId,
+        ];
+        if (fileIds.isEmpty) {
           return (ok: false, error: '移除酷狗歌单歌曲需要 fileid');
         }
         final res = await _request(
@@ -1138,7 +1146,7 @@ class KugouClient {
             'listid': listId,
             'userid': _userid,
             'data': [
-              {'fileid': song.fileId},
+              for (final id in fileIds) {'fileid': id},
             ],
             'type': 0,
             'token': _token,

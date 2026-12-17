@@ -8,11 +8,14 @@ import '../../providers/auth_provider.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/navigation_provider.dart';
 import '../../providers/player_provider.dart';
+import '../../providers/queue_source.dart';
+import '../../providers/recommend_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../theme/apple_music_theme.dart';
 import '../widgets/album_art.dart';
 import '../widgets/platform_account_menu.dart';
 import '../widgets/platform_badge.dart';
+import '../widgets/media_shelf.dart';
 import '../widgets/playlist_card.dart';
 import '../widgets/route_scroll_scope.dart';
 import '../widgets/song_context_menu.dart';
@@ -65,19 +68,24 @@ class ListenNowPage extends ConsumerWidget {
         final sectionPad = EdgeInsets.symmetric(horizontal: isMobile ? hPad : 0);
         final shelfPad = EdgeInsets.symmetric(horizontal: isMobile ? hPad : 0);
         final textScale =
-            MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.4);
-        final singleColumn =
-            MediaQuery.sizeOf(context).width - hPad * 2 <= 500;
+            shelfTextScale(context);
+        final newSongs =
+            ref.watch(newReleasesProvider(null)).value?.take(12).toList() ??
+                const <SongItem>[];
         Widget newSongTile(int i) => _CompactSongTile(
-              song: data.newSongs[i],
+              song: newSongs[i],
               onTap: () => ref
                   .read(playerProvider.notifier)
-                  .playQueue(data.newSongs, initialIndex: i),
+                  .playQueue(
+                    newSongs,
+                    initialIndex: i,
+                    source: QueueSource.mix(SongMix.newReleases),
+                  ),
               onSecondaryTapUp: (details) => showSongContextMenu(
                 context: context,
                 ref: ref,
                 globalPosition: details.globalPosition,
-                song: data.newSongs[i],
+                song: newSongs[i],
               ),
             );
         return ListView(
@@ -86,7 +94,7 @@ class ListenNowPage extends ConsumerWidget {
             isMobile ? 0 : hPad,
             isMobile ? 16 : 24,
             isMobile ? 0 : hPad,
-            isMobile ? 136 : 48,
+            isMobile ? kMobileBarsExtent : 48,
           ),
           children: [
             Padding(
@@ -212,7 +220,10 @@ class ListenNowPage extends ConsumerWidget {
                 headerExtra: TextButton(
                   onPressed: () => ref
                       .read(playerProvider.notifier)
-                      .playQueue(data.dailySongs, initialIndex: 0),
+                      .playQueue(
+                        data.dailySongs,
+                        source: QueueSource.mix(SongMix.daily),
+                      ),
                   child: Text(
                     '播放全部',
                     style: TextStyle(
@@ -229,7 +240,11 @@ class ListenNowPage extends ConsumerWidget {
                     width: cardWidth,
                     onTap: () => ref
                         .read(playerProvider.notifier)
-                        .playQueue(data.dailySongs, initialIndex: index),
+                        .playQueue(
+                          data.dailySongs,
+                          initialIndex: index,
+                          source: QueueSource.mix(SongMix.daily),
+                        ),
                     onSecondaryTapUp: (details) => showSongContextMenu(
                       context: context,
                       ref: ref,
@@ -264,26 +279,7 @@ class ListenNowPage extends ConsumerWidget {
                 );
               },
             ),
-            if (data.newSongs.isNotEmpty && singleColumn) ...[
-              const SizedBox(height: 22),
-              Padding(
-                padding: sectionPad,
-                child: const _SectionHeader(title: '最新单曲'),
-              ),
-              const SizedBox(height: 14),
-              // Separate children so the list inflates them one at a time
-              // instead of the whole section in a single frame.
-              for (var i = 0; i < data.newSongs.length; i++)
-                Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    isMobile ? hPad : 0,
-                    0,
-                    isMobile ? hPad : 0,
-                    10,
-                  ),
-                  child: newSongTile(i),
-                ),
-            ] else if (data.newSongs.isNotEmpty) ...[
+            if (newSongs.isNotEmpty) ...[
               SizedBox(height: isMobile ? 22 : 28),
               Padding(
                 padding: sectionPad,
@@ -305,7 +301,7 @@ class ListenNowPage extends ConsumerWidget {
                           spacing: spacing,
                           runSpacing: 10,
                           children: [
-                            for (var i = 0; i < data.newSongs.length; i++)
+                            for (var i = 0; i < newSongs.length; i++)
                               SizedBox(width: itemWidth, child: newSongTile(i)),
                           ],
                         );
@@ -357,7 +353,9 @@ class _HorizontalShelf extends StatefulWidget {
 }
 
 class _HorizontalShelfState extends State<_HorizontalShelf> {
-  final ScrollController _controller = ScrollController();
+  // The page around it already remembers a position under the same key.
+  final ScrollController _controller =
+      ScrollController(keepScrollOffset: false);
 
   @override
   void dispose() {

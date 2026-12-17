@@ -30,6 +30,7 @@ import '../pages/recent_played_page.dart';
 import '../pages/search_page.dart';
 import '../pages/settings_page.dart';
 import '../pages/subscribed_collections_page.dart';
+import '../pages/taste_page.dart';
 import '../widgets/album_art.dart';
 import '../widgets/desktop_lyrics_customizer.dart';
 import '../widgets/platform_account_menu.dart';
@@ -783,6 +784,12 @@ class _DesktopShellState extends ConsumerState<DesktopShell>
       AppSection.artist => nav.selectedArtistTarget != null
           ? ArtistDetailPage(target: nav.selectedArtistTarget!)
           : const ListenNowPage(),
+      AppSection.mix => nav.selectedMix != null
+          ? SongMixPage(mixKey: nav.selectedMix!)
+          : const ListenNowPage(),
+      AppSection.taste => nav.selectedTaste != null
+          ? TastePage(taste: nav.selectedTaste!)
+          : const BrowsePage(),
     };
     return RouteStorageScope(
       routeKey: 'r${nav.routeId}',
@@ -933,7 +940,7 @@ class _TopTransportBar extends ConsumerWidget {
                           decoration: BoxDecoration(
                             color: p.lcdBg,
                             borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: p.divider),
+                            border: Border.all(color: p.outline),
                           ),
                           clipBehavior: Clip.antiAlias,
                           child: Stack(

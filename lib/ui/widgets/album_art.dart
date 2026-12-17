@@ -484,3 +484,41 @@ class AlbumArt extends StatelessWidget {
     );
   }
 }
+
+/// Small cover that is marked while its song is the current one.
+class NowPlayingArt extends StatelessWidget {
+  final String url;
+  final double size;
+  final bool isCurrent;
+
+  const NowPlayingArt({
+    super.key,
+    required this.url,
+    required this.size,
+    required this.isCurrent,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final art = AlbumArt(url: url, size: size, borderRadius: 6);
+    if (!isCurrent) return art;
+    return Stack(
+      children: [
+        art,
+        Positioned.fill(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: const Color(0x73000000),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Icon(
+              CupertinoIcons.waveform,
+              size: size * 0.46,
+              color: Colors.white,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}

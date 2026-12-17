@@ -10,6 +10,7 @@ import '../../providers/local_music_provider.dart';
 import '../../providers/navigation_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../theme/apple_music_theme.dart';
+import '../widgets/page_back_button.dart';
 import '../widgets/route_scroll_scope.dart';
 import '../widgets/song_context_menu.dart';
 import '../widgets/song_row.dart';
@@ -32,7 +33,7 @@ class _LocalMusicPageState extends ConsumerState<LocalMusicPage> {
     final path = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        backgroundColor: p.accent,
+        backgroundColor: ThemePalette.ink,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         title: const Text(
           '添加本地文件夹路径',
@@ -74,8 +75,8 @@ class _LocalMusicPageState extends ConsumerState<LocalMusicPage> {
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(ctrl.text.trim()),
             style: FilledButton.styleFrom(
-              backgroundColor: Colors.white,
-              foregroundColor: p.accent,
+              backgroundColor: p.accent,
+              foregroundColor: Colors.white,
             ),
             child: const Text('扫描导入', style: TextStyle(fontWeight: FontWeight.w600)),
           ),
@@ -130,27 +131,7 @@ class _LocalMusicPageState extends ConsumerState<LocalMusicPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (canGoBack)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: () =>
-                          ref.read(navigationProvider.notifier).goBack(),
-                      icon: Icon(
-                        CupertinoIcons.chevron_back,
-                        size: 16,
-                        color: p.accent,
-                      ),
-                      label: Text(
-                        '返回',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
-                          color: p.accent,
-                        ),
-                      ),
-                    ),
-                  ),
+                const PageBackButton(),
                 Wrap(
                   alignment: WrapAlignment.spaceBetween,
                   crossAxisAlignment: WrapCrossAlignment.end,
@@ -484,7 +465,7 @@ class _LocalMusicPageState extends ConsumerState<LocalMusicPage> {
               hPad,
               0,
               hPad,
-              isMobile ? 136 : 48,
+              isMobile ? kMobileBarsExtent : 48,
             ),
             sliver: SongSliverList(
               itemCount: displayedSongs.length,

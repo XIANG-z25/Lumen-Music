@@ -8,6 +8,7 @@ import '../../providers/library_provider.dart';
 import '../../providers/navigation_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../theme/apple_music_theme.dart';
+import '../widgets/page_back_button.dart';
 import '../widgets/platform_badge.dart';
 import '../widgets/playlist_card.dart';
 import '../widgets/route_scroll_scope.dart';
@@ -77,26 +78,7 @@ class CollectionGridPage extends ConsumerWidget {
     }
 
     final header = <Widget>[
-        if (canGoBack)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: () => ref.read(navigationProvider.notifier).goBack(),
-              icon: Icon(
-                CupertinoIcons.chevron_back,
-                size: 16,
-                color: p.accent,
-              ),
-              label: Text(
-                '返回',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                  color: p.accent,
-                ),
-              ),
-            ),
-          ),
+        const PageBackButton(),
         Wrap(
           alignment: WrapAlignment.spaceBetween,
           crossAxisAlignment: WrapCrossAlignment.end,
@@ -163,7 +145,7 @@ class CollectionGridPage extends ConsumerWidget {
           sliver: SliverList.list(children: header),
         ),
         SliverPadding(
-          padding: EdgeInsets.fromLTRB(hPad, 0, hPad, isMobile ? 136 : 48),
+          padding: EdgeInsets.fromLTRB(hPad, 0, hPad, isMobile ? kMobileBarsExtent : 48),
           sliver: body(),
         ),
       ],

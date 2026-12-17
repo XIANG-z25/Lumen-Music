@@ -4,7 +4,7 @@ import '../../models/music_models.dart';
 import '../../theme/apple_music_theme.dart';
 
 /// Compact single-letter platform badge (`W` = NetEase, `Q` = QQ, `K` = Kugou).
-/// Rendered in its own bordered pill so it never merges visually with song titles or artists.
+/// Rendered in its own pill so it never merges visually with song titles or artists.
 class PlatformBadge extends StatelessWidget {
   final MusicPlatform platform;
   final bool compact;
@@ -56,10 +56,6 @@ class PlatformBadge extends StatelessWidget {
       ),
       decoration: BoxDecoration(
         color: badgeColor.withValues(alpha: 0.14),
-        border: Border.all(
-          color: badgeColor.withValues(alpha: 0.45),
-          width: 0.9,
-        ),
         borderRadius: BorderRadius.circular(4),
       ),
       child: Text(
@@ -96,10 +92,7 @@ class PlatformLabelChip extends StatelessWidget {
         vertical: compact ? 3 : 4,
       ),
       decoration: BoxDecoration(
-        color: badgeColor.withValues(alpha: 0.12),
-        border: Border.all(
-          color: badgeColor.withValues(alpha: 0.35),
-        ),
+        color: p.textPrimary.withValues(alpha: p.isDark ? 0.10 : 0.06),
         borderRadius: BorderRadius.circular(999),
       ),
       child: Row(
@@ -126,4 +119,26 @@ class PlatformLabelChip extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Leaves out the badge of the one platform in use, where it says nothing.
+/// Without this ancestor every badge is shown.
+class PlatformBadgeScope extends InheritedWidget {
+  final MusicPlatform? onlyPlatform;
+
+  const PlatformBadgeScope({
+    super.key,
+    required this.onlyPlatform,
+    required super.child,
+  });
+
+  static bool shows(BuildContext context, MusicPlatform platform) =>
+      context
+          .dependOnInheritedWidgetOfExactType<PlatformBadgeScope>()
+          ?.onlyPlatform !=
+      platform;
+
+  @override
+  bool updateShouldNotify(PlatformBadgeScope old) =>
+      old.onlyPlatform != onlyPlatform;
 }

@@ -368,6 +368,12 @@ class SongItem {
   final int fileId;
   final bool isCloudTrack;
 
+  /// Translated title, or what else the platform adds to the title.
+  final String? nameNote;
+
+  /// The best quality on offer, if it is better than usual.
+  final String? qualityTag;
+
   const SongItem({
     required this.id,
     required this.name,
@@ -384,6 +390,8 @@ class SongItem {
     this.mixSongId = 0,
     this.fileId = 0,
     this.isCloudTrack = false,
+    this.nameNote,
+    this.qualityTag,
   });
 
   bool get isLocal => localPath != null && localPath!.isNotEmpty;
@@ -439,6 +447,8 @@ class SongItem {
       mixSongId: mixSongId ?? this.mixSongId,
       fileId: fileId ?? this.fileId,
       isCloudTrack: isCloudTrack ?? this.isCloudTrack,
+      nameNote: nameNote,
+      qualityTag: qualityTag,
     );
   }
 
@@ -453,6 +463,8 @@ class SongItem {
         if (mixSongId != 0) 'mixSongId': mixSongId,
         if (fileId != 0) 'fileId': fileId,
         if (isCloudTrack) 'isCloudTrack': true,
+        if (nameNote != null) 'nameNote': nameNote,
+        if (qualityTag != null) 'qualityTag': qualityTag,
         'ar': artists.map((a) => a.toJson()).toList(),
         'al': album.toJson(),
         'dt': duration.inMilliseconds,
@@ -485,7 +497,28 @@ class SongItem {
       mixSongId: (json['mixSongId'] as num?)?.toInt() ?? 0,
       fileId: (json['fileId'] as num?)?.toInt() ?? 0,
       isCloudTrack: json['isCloudTrack'] == true,
+      nameNote: json['nameNote']?.toString() ?? _readNameNote(json),
+      qualityTag: json['qualityTag']?.toString() ?? _readQualityTag(json),
     );
+  }
+
+  static String? _readNameNote(Map<String, dynamic> json) {
+    for (final key in const ['tns', 'transNames', 'alia', 'alias']) {
+      final names = json[key];
+      if (names is! List || names.isEmpty) continue;
+      final name = names.first?.toString().trim() ?? '';
+      if (name.isNotEmpty) return name;
+    }
+    return null;
+  }
+
+  static String? _readQualityTag(Map<String, dynamic> json) {
+    final privilege = json['privilege'];
+    final best = privilege is Map ? privilege['maxBrLevel'] : null;
+    if (best == 'jymaster') return '超清母带';
+    if (best == 'hires' || json['hr'] is Map) return 'Hi-Res';
+    if (best == 'lossless' || json['sq'] is Map) return '无损';
+    return null;
   }
 }
 
@@ -536,6 +569,25 @@ class PlaylistItem {
         coverUrl: coverImgUrl,
         isChart: isChart,
         isLikedPlaylist: isLikedPlaylist,
+      );
+
+  PlaylistItem copyWith({bool? isSubscribed}) => PlaylistItem(
+        id: id,
+        name: name,
+        coverImgUrl: coverImgUrl,
+        description: description,
+        trackCount: trackCount,
+        playCount: playCount,
+        creatorName: creatorName,
+        creatorUserId: creatorUserId,
+        specialType: specialType,
+        isSubscribed: isSubscribed ?? this.isSubscribed,
+        platform: platform,
+        sourceId: sourceId,
+        dirId: dirId,
+        listId: listId,
+        isLikedPlaylist: isLikedPlaylist,
+        isChart: isChart,
       );
 
   factory PlaylistItem.fromJson(Map<String, dynamic> json) {

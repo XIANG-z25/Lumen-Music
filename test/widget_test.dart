@@ -21,7 +21,10 @@ import 'package:lumen_music/providers/auth_provider.dart';
 import 'package:lumen_music/providers/library_provider.dart';
 import 'package:lumen_music/providers/navigation_provider.dart';
 import 'package:lumen_music/providers/player_provider.dart';
+import 'package:lumen_music/providers/queue_source.dart';
+import 'package:lumen_music/providers/recommend_provider.dart';
 import 'package:lumen_music/theme/apple_music_theme.dart';
+import 'package:lumen_music/theme/phone_text_scale.dart';
 import 'package:lumen_music/ui/pages/artist_detail_page.dart';
 import 'package:lumen_music/ui/pages/cloud_drive_page.dart';
 import 'package:lumen_music/ui/pages/login_dialog.dart';
@@ -36,10 +39,21 @@ import 'package:lumen_music/ui/widgets/album_art.dart';
 import 'package:lumen_music/ui/widgets/platform_badge.dart';
 import 'package:lumen_music/ui/widgets/playlist_card.dart';
 import 'package:lumen_music/ui/widgets/queue_drawer.dart';
+import 'package:lumen_music/ui/widgets/song_swiper.dart';
 import 'package:lumen_music/ui/widgets/smooth_page_switcher.dart';
 import 'package:lumen_music/ui/widgets/song_row.dart';
 
 class _DirectHttpOverrides extends HttpOverrides {}
+
+/// Keeps the home page from asking the music platforms.
+_offlineRecommendations({
+  List<SongItem> songs = const [],
+  List<PlaylistItem> playlists = const [],
+}) =>
+    [
+      tasteSongsProvider.overrideWith((ref, taste) async => songs),
+      tastePlaylistsProvider.overrideWith((ref, taste) async => playlists),
+    ];
 
 class _StubPlayerNotifier extends PlayerNotifier {
   List<SongItem>? lastPlayedQueue;
@@ -61,7 +75,11 @@ class _StubPlayerNotifier extends PlayerNotifier {
       );
 
   @override
-  Future<void> playQueue(List<SongItem> songs, {int initialIndex = 0}) async {
+  Future<void> playQueue(
+    List<SongItem> songs, {
+    int initialIndex = 0,
+    QueueSource? source,
+  }) async {
     lastPlayedQueue = songs;
     state = state.copyWith(
       queue: songs,
@@ -171,6 +189,12 @@ class _MultiPlatformAuthNotifier extends AuthNotifier {
         isLoading: false,
       );
 }
+
+/// The bar at the bottom has the artist on the same line.
+Finder _miniPlayerSong(String name) => find.descendant(
+      of: find.byType(SongSwiper),
+      matching: find.textContaining(name),
+    );
 
 void main() {
   test('LyricLine.parseLrc parses timestamps and translations', () {
@@ -298,15 +322,20 @@ void main() {
     expect(album.company, 'himeuzu');
   });
 
-  testWidgets('MobileShell renders iOS tabs, mini-player, library and search without overflow',
+  for (final fontScale in [1.0, 1.5]) {
+  testWidgets('MobileShell renders iOS tabs, mini-player, library and search without '
+      'overflow at font size $fontScale',
       (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
+    tester.platformDispatcher.textScaleFactorTestValue = fontScale;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          ..._offlineRecommendations(),
           playerProvider.overrideWith(_StubPlayerNotifier.new),
           listenNowProvider.overrideWith(
             (ref) async => const ListenNowData(
@@ -351,7 +380,6 @@ void main() {
                   duration: Duration(minutes: 4),
                 ),
               ],
-              newSongs: [],
             ),
           ),
           topListsProvider.overrideWith(
@@ -371,21 +399,26 @@ void main() {
         ],
         child: MaterialApp(
           theme: AppleMusicTheme.light(),
+          builder: (context, child) => PhoneTextScale(child: child!),
           home: const MobileShell(),
         ),
       ),
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('现在就听'), findsAtLeastNWidgets(2));
-    expect(find.text('浏览'), findsOneWidget);
+    expect(find.text('主页'), findsNWidgets(2));
+    expect(find.text('新发现'), findsOneWidget);
     expect(find.text('资料库'), findsOneWidget);
     expect(find.text('搜索'), findsOneWidget);
-    expect(find.text('Mobile Sample Track'), findsOneWidget);
+    expect(_miniPlayerSong('Mobile Sample Track'), findsOneWidget);
 
-    final fourthCardBox = tester.getRect(find.byType(PlaylistCard).at(3));
-    expect(fourthCardBox.width, lessThan(110));
-    expect(390 - fourthCardBox.left, greaterThan(fourthCardBox.width * 0.5));
+    // Two whole cards, and a piece of the third that invites to scroll.
+    await tester.scrollUntilVisible(find.text('推荐歌单 1'), 200,
+        scrollable: find.byType(Scrollable).first);
+    final thirdCardBox = tester.getRect(find.byType(PlaylistCard).at(2));
+    expect(thirdCardBox.width, inInclusiveRange(140, 172));
+    expect(thirdCardBox.left, lessThan(390 - 20));
+    expect(thirdCardBox.right, greaterThan(390));
 
     await tester.tap(find.text('资料库').last);
     await tester.pumpAndSettle();
@@ -403,17 +436,19 @@ void main() {
 
     await tester.tap(find.text('我收藏的专辑'));
     await tester.pumpAndSettle();
-    expect(find.text('返回'), findsOneWidget);
+    expect(find.byTooltip('返回'), findsOneWidget);
 
     await tester.tap(find.text('搜索').last);
     await tester.pumpAndSettle();
     expect(find.text('官方热搜榜'), findsOneWidget);
 
-    await tester.tap(find.text('浏览').last);
+    await tester.tap(find.text('新发现').last);
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -420));
     await tester.pumpAndSettle();
     expect(find.text('飙升榜'), findsOneWidget);
 
-    await tester.tap(find.text('Mobile Sample Track'));
+    await tester.tap(_miniPlayerSong('Mobile Sample Track'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 120));
     final openingTop = tester.getTopLeft(find.byType(LyricsOverlay)).dy;
@@ -440,20 +475,17 @@ void main() {
     expect(find.byType(LyricsOverlay), findsOneWidget);
     expect(find.byType(QueueDrawer), findsOneWidget);
     expect(
-      tester.widget<QueueDrawer>(find.byType(QueueDrawer)).darkGlass,
-      isTrue,
-    );
-    expect(
       tester.getTopLeft(find.byType(QueueDrawer)).dy,
       greaterThan(tester.getTopLeft(find.byType(LyricsOverlay)).dy),
     );
 
-    await tester.tap(find.byIcon(CupertinoIcons.xmark));
+    // Next to the sheet is the way out of it.
+    await tester.tapAt(const Offset(195, 20));
     await tester.pumpAndSettle();
     expect(find.byType(QueueDrawer), findsNothing);
     expect(find.byType(LyricsOverlay), findsOneWidget);
 
-    await tester.tap(find.byTooltip('收起歌词视图'));
+    await tester.tap(find.byTooltip('收起播放页'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     final closingTop = tester.getTopLeft(find.byType(LyricsOverlay)).dy;
@@ -463,8 +495,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(LyricsOverlay), findsNothing);
   });
+  }
 
-  testWidgets('MobileShell supports double-tap shortcuts, 3-column browse and compact window',
+  testWidgets('MobileShell supports double-tap shortcuts, 2-column browse and compact window',
       (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
@@ -491,6 +524,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          ..._offlineRecommendations(),
           playerProvider.overrideWith(() => stubPlayer),
           authProvider.overrideWith(_StubAuthNotifier.new),
           listenNowProvider.overrideWith(
@@ -499,7 +533,6 @@ void main() {
                 PlaylistItem(id: 1, name: '歌单 1', coverImgUrl: ''),
               ],
               dailySongs: [dailySong],
-              newSongs: [],
             ),
           ),
           topListsProvider.overrideWith(
@@ -530,13 +563,15 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Verify Browse renders 3 columns per row cleanly on 390dp width.
-    await tester.tap(find.text('浏览').last);
+    // Verify Browse renders 2 columns per row cleanly on 390dp width.
+    await tester.tap(find.text('新发现').last);
     await tester.pumpAndSettle();
-    final card1Top = tester.getTopLeft(find.byType(PlaylistCard).at(0)).dy;
-    final card3Top = tester.getTopLeft(find.byType(PlaylistCard).at(2)).dy;
-    expect(card1Top, closeTo(card3Top, 0.5));
-    expect(tester.getSize(find.byType(PlaylistCard).at(0)).width, lessThan(120));
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -420));
+    await tester.pumpAndSettle();
+    final card1 = tester.getRect(find.byType(PlaylistCard).at(0));
+    final card2 = tester.getRect(find.byType(PlaylistCard).at(1));
+    expect(card1.top, closeTo(card2.top, 0.5));
+    expect(card2.right, closeTo(390 - 16, 1));
 
     // Double-tap "搜索" navigates to Search and focuses the search bar.
     await tester.tap(find.text('搜索').last);
@@ -553,17 +588,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Demo喜欢的音乐'), findsOneWidget);
 
-    // Double-tap "现在就听" starts playing daily recommended songs.
-    await tester.tap(find.text('现在就听').last);
+    // Double-tap "主页" starts playing daily recommended songs.
+    await tester.tap(find.text('主页').last);
     await tester.pump();
-    await tester.tap(find.text('现在就听').last);
+    await tester.tap(find.text('主页').last);
     await tester.pumpAndSettle();
     expect(stubPlayer.lastPlayedQueue, equals(const [dailySong]));
 
     // Simulate Xiaomi HyperOS compact freeform floating window (300x450).
     tester.view.physicalSize = const Size(300, 450);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('每日推荐测试曲目').last);
+    await tester.tap(_miniPlayerSong('每日推荐测试曲目'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
@@ -613,13 +648,13 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          ..._offlineRecommendations(),
           playerProvider.overrideWith(_StubPlayerNotifier.new),
           authProvider.overrideWith(_StubAuthNotifier.new),
           listenNowProvider.overrideWith(
             (ref) async => const ListenNowData(
               personalizedPlaylists: [playlist],
               dailySongs: [sampleSong],
-              newSongs: [],
             ),
           ),
           playlistDetailProvider.overrideWith(
@@ -667,7 +702,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Open Now Playing and tap the artist name directly -> jumps to ArtistDetailPage.
-    await tester.tap(find.text('Mobile Sample Track').last);
+    await tester.tap(_miniPlayerSong('Mobile Sample Track'));
     await tester.pumpAndSettle();
     expect(find.byType(LyricsOverlay), findsOneWidget);
 
@@ -704,7 +739,8 @@ void main() {
     await tester.tap(find.text('专辑 · Sample Album'));
     await tester.pumpAndSettle();
     expect(find.byType(AlbumDetailPage), findsOneWidget);
-    expect(find.text('专辑简介'), findsOneWidget);
+    // A single line that opens the whole text.
+    expect(find.text('这是完整的专辑简介说明。'), findsOneWidget);
 
     // Search shows Artist, Album, Playlist, and Song sections.
     await tester.tap(find.text('搜索').last);
@@ -802,13 +838,13 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          ..._offlineRecommendations(),
           playerProvider.overrideWith(() => stubPlayer),
           authProvider.overrideWith(_StubAuthNotifier.new),
           listenNowProvider.overrideWith(
             (ref) async => const ListenNowData(
               personalizedPlaylists: [],
               dailySongs: [],
-              newSongs: [],
             ),
           ),
           cloudDriveByPlatformProvider.overrideWith(
@@ -894,7 +930,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('关于与开源'), findsOneWidget);
-    expect(find.text('Lumen Music v1.3.1'), findsOneWidget);
+    expect(find.text('Lumen Music v1.5.0'), findsOneWidget);
     expect(find.text('https://github.com/lbh66600/Lumen-Music'), findsOneWidget);
     expect(find.text('免责声明'), findsOneWidget);
     expect(
@@ -1101,11 +1137,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.textContaining('周杰伦 · 叶惠美', findRichText: true),
+      find.textContaining('周杰伦 - 叶惠美', findRichText: true),
       findsOneWidget,
     );
     expect(
-      find.textContaining('周杰伦 · 我很忙', findRichText: true),
+      find.textContaining('周杰伦 - 我很忙', findRichText: true),
       findsOneWidget,
     );
     expect(tester.takeException(), isNull);
@@ -1121,6 +1157,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          ..._offlineRecommendations(),
           playerProvider.overrideWith(_StubPlayerNotifier.new),
           authProvider.overrideWith(_MultiPlatformAuthNotifier.new),
           listenNowProvider.overrideWith(
@@ -1134,7 +1171,6 @@ void main() {
                 ),
               ],
               dailySongs: [],
-              newSongs: [],
             ),
           ),
           cloudDriveByPlatformProvider.overrideWith(
@@ -1180,7 +1216,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('QQ精选歌单'), findsOneWidget);
 
-    await tester.tap(find.text('返回'));
+    await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
 
     // Collapse QQ Music section and confirm its categories fold cleanly.
@@ -1497,13 +1533,13 @@ void main() {
 
     final container = ProviderContainer(
       overrides: [
+        ..._offlineRecommendations(),
         playerProvider.overrideWith(_StubPlayerNotifier.new),
         authProvider.overrideWith(_StubAuthNotifier.new),
         listenNowProvider.overrideWith(
           (ref) async => ListenNowData(
             personalizedPlaylists: const [playlist],
             dailySongs: tracks.take(2).toList(),
-            newSongs: const [],
           ),
         ),
         playlistDetailProvider.overrideWith(
@@ -1535,6 +1571,8 @@ void main() {
     await tester.pumpAndSettle();
 
     // Open long playlist
+    await tester.ensureVisible(find.text('Long Scroll Playlist'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Long Scroll Playlist'));
     await tester.pumpAndSettle();
     expect(find.byType(PlaylistDetailPage), findsOneWidget);
@@ -1554,7 +1592,7 @@ void main() {
     expect(find.byType(ArtistDetailPage), findsOneWidget);
 
     // Return back -> PlaylistDetailPage restores previous offset instead of jumping to 0
-    await tester.tap(find.text('返回'));
+    await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
     expect(find.byType(PlaylistDetailPage), findsOneWidget);
 
@@ -1730,9 +1768,8 @@ void main() {
     expect(find.text('桌面歌词开'), findsNothing);
     expect(find.byTooltip('自定义桌面歌词与全局歌词'), findsNothing);
     expect(find.text('无损 FLAC'), findsOneWidget);
-    expect(find.text('自动'), findsOneWidget);
 
-    await tester.tap(find.text('自动'));
+    await tester.tap(find.byTooltip('播放渠道：自动'));
     await tester.pumpAndSettle();
     expect(find.text('播放渠道'), findsOneWidget);
     expect(tester.takeException(), isNull);

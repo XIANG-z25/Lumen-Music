@@ -11,6 +11,7 @@ import '../../core/api/netease_client.dart';
 import '../../core/api/qq_music_client.dart';
 import '../../models/music_models.dart';
 import '../../providers/auth_provider.dart';
+import '../../theme/apple_music_theme.dart';
 import '../widgets/platform_badge.dart';
 import 'webview_login_dialog.dart';
 
@@ -220,11 +221,10 @@ class _LoginDialogState extends ConsumerState<LoginDialog> {
   Widget build(BuildContext context) {
     final platformAccent = Color(_platform.colorValue);
     return Dialog(
-      backgroundColor: platformAccent,
+      backgroundColor: ThemePalette.ink,
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(18),
-        side: BorderSide(color: Colors.white.withValues(alpha: 0.25)),
+        borderRadius: BorderRadius.circular(24),
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),
