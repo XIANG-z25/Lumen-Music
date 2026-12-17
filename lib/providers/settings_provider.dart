@@ -75,6 +75,9 @@ class SettingsState {
   /// Phones: the bar at the bottom shows the current line of the lyrics.
   final bool miniPlayerLyrics;
 
+  /// Opening the app carries on with the song it was closed on.
+  final bool resumeOnLaunch;
+
   /// What the home page recommends. Never empty.
   final List<MusicTaste> tastes;
   final List<String> mutedArtists;
@@ -112,6 +115,7 @@ class SettingsState {
     this.notificationControls = true,
     this.vinylPlayer = false,
     this.miniPlayerLyrics = false,
+    this.resumeOnLaunch = true,
     this.tastes = MusicTaste.defaults,
     this.mutedArtists = const [],
     this.audioCacheMaxBytes = AppPaths.defaultAudioCacheLimitBytes,
@@ -155,6 +159,7 @@ class SettingsState {
     bool? notificationControls,
     bool? vinylPlayer,
     bool? miniPlayerLyrics,
+    bool? resumeOnLaunch,
     List<MusicTaste>? tastes,
     List<String>? mutedArtists,
     int? audioCacheMaxBytes,
@@ -201,6 +206,7 @@ class SettingsState {
       notificationControls: notificationControls ?? this.notificationControls,
       vinylPlayer: vinylPlayer ?? this.vinylPlayer,
       miniPlayerLyrics: miniPlayerLyrics ?? this.miniPlayerLyrics,
+      resumeOnLaunch: resumeOnLaunch ?? this.resumeOnLaunch,
       tastes: tastes ?? this.tastes,
       mutedArtists: mutedArtists ?? this.mutedArtists,
       audioCacheMaxBytes: audioCacheMaxBytes ?? this.audioCacheMaxBytes,
@@ -357,6 +363,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
       notificationControls: notificationControls,
       vinylPlayer: map['vinylPlayer'] == true,
       miniPlayerLyrics: map['miniPlayerLyrics'] == true,
+      resumeOnLaunch: map['resumeOnLaunch'] != false,
       tastes: MusicTaste.listFromIds(map['tastes']),
       mutedArtists: [
         if (rawMutedArtists is List)
@@ -365,6 +372,13 @@ class SettingsNotifier extends Notifier<SettingsState> {
       audioCacheMaxBytes: (map['audioCacheMaxBytes'] as num?)?.toInt() ??
           AppPaths.defaultAudioCacheLimitBytes,
       shortcuts: parsedShortcuts,
+    );
+
+    // The queue comes back in any case; playing it is up to the setting.
+    unawaited(
+      ref
+          .read(playerProvider.notifier)
+          .restoreLastSession(autoPlay: state.resumeOnLaunch),
     );
 
     DesktopLyricsService.instance.init(onEvent: _handleDesktopLyricsEvent);
@@ -420,6 +434,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
       'notificationControls': state.notificationControls,
       'vinylPlayer': state.vinylPlayer,
       'miniPlayerLyrics': state.miniPlayerLyrics,
+      'resumeOnLaunch': state.resumeOnLaunch,
       'tastes': [for (final taste in state.tastes) taste.id],
       'mutedArtists': state.mutedArtists,
       'audioCacheMaxBytes': state.audioCacheMaxBytes,
@@ -683,6 +698,11 @@ class SettingsNotifier extends Notifier<SettingsState> {
 
   Future<void> setVinylPlayer(bool enabled) async {
     state = state.copyWith(vinylPlayer: enabled);
+    await _persist();
+  }
+
+  Future<void> setResumeOnLaunch(bool enabled) async {
+    state = state.copyWith(resumeOnLaunch: enabled);
     await _persist();
   }
 

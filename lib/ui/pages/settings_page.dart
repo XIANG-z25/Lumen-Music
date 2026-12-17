@@ -742,6 +742,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       _SettingsSection(
         title: '播放与音质',
         children: [
+          _SettingsToggleRow(
+            title: '打开时继续播放',
+            subtitle: '打开应用时从上次退出的那首歌和进度接着放；关闭后只恢复歌曲，按播放再开始',
+            value: ref.watch(settingsProvider.select((s) => s.resumeOnLaunch)),
+            onChanged: ref.read(settingsProvider.notifier).setResumeOnLaunch,
+          ),
+          Divider(color: p.divider, height: 1),
           Padding(
             padding: const EdgeInsets.all(16),
             child: Column(

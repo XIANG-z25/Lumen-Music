@@ -62,6 +62,7 @@
 | **收藏** | 歌单直接收藏到账号；任意列表可整份存进已有或新建的歌单 |
 | **音质与输出** | 支持无损和 Hi-Res，可切换播放设备；实际音质取决于账号权限和歌曲版权 |
 | **歌词** | 逐行滚动、双语翻译、悬浮桌面歌词、时间偏移校准 |
+| **接着上次放** | 打开应用从上次退出时的歌和进度继续，待播清单一起恢复；也可以只恢复不自动播放 |
 | **定时关闭** | 播放页「···」里选 10 到 90 分钟或自定义时长，可以设成播完整首歌再停 |
 | **高刷** | 刷新率可选智能、最高或 60 Hz；智能模式只在触摸和滑动时请求高刷新率 |
 | **后台省电** | 熄屏后由原生服务推进播放，停掉界面的进度、歌词和动画刷新 |
@@ -120,6 +121,7 @@ An Android music player for **NetEase Cloud Music**, **QQ Music** and **Kugou**,
 - **Player** with a square cover or a turning record, and a slim bar that is swiped to change songs
 - **Queue** that links back to the playlist, can be saved under your own name, sorted and cleared
 - **Recommendations** mixed from the languages and genres you pick, with artists you can mute
+- **Picks up where you left off**: the last song, its position and the queue come back when the app opens
 - **Sleep timer** in the player's menu, optionally letting the song finish first
 - **System font size** followed while the app is open, and the phone's own font on Android 12+
 - **Smooth and frugal**: high refresh rate only while you touch the screen, native background playback with the screen off

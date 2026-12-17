@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../core/api/music_platform_service.dart';
 import '../core/audio/media_kit_position_source.dart';
 import '../core/audio/playback_clock.dart';
+import '../core/audio/playback_session.dart';
 import '../core/audio/queue_order.dart';
 import '../core/audio/windows_mci_player.dart';
 import '../core/audio/windows_mpv_player.dart';
@@ -336,9 +337,14 @@ class PlayerNotifier extends Notifier<PlayerState> {
           _bindAndroidBackgroundMode();
         }
       }
-      unawaited(_loadSavedQuality());
+      _qualityLoaded = _loadSavedQuality();
       unawaited(refreshAudioOutputDevices());
+      listenSelf(_keepSession);
+      AppVisibility.instance.visible.addListener(_saveOnHide);
       ref.onDispose(() {
+        _queueSaveTimer?.cancel();
+        _placeSaveTimer?.cancel();
+        AppVisibility.instance.visible.removeListener(_saveOnHide);
         for (final sub in _subs) {
           sub.cancel();
         }
@@ -353,6 +359,159 @@ class PlayerNotifier extends Notifier<PlayerState> {
       });
     }
     return const PlayerState();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Carrying on after the app was closed
+  // ---------------------------------------------------------------------------
+
+  Future<void>? _qualityLoaded;
+  bool _restoreStarted = false;
+
+  /// Nothing is saved before the last session has been read back.
+  bool _sessionReady = false;
+  Timer? _queueSaveTimer;
+  Timer? _placeSaveTimer;
+
+  /// The current song came back from the last session but is not loaded yet;
+  /// it starts here once it is played.
+  Duration? _pendingStart;
+
+  /// The song [_pendingStart] belongs to.
+  String? _pendingKey;
+
+  /// Brings back the queue that was playing when the app was last closed, and
+  /// with [autoPlay] carries on from the same place once the app is in sight.
+  Future<void> restoreLastSession({required bool autoPlay}) async {
+    if (_restoreStarted) return;
+    _restoreStarted = true;
+    try {
+      await _qualityLoaded;
+      final session = await PlaybackSessionStore.load();
+      final song = session?.song;
+      // Something may have started playing meanwhile.
+      if (session == null || song == null || state.queue.isNotEmpty) return;
+      _unshuffled = session.shuffled ? session.unshuffled : const [];
+      _pendingStart = session.position;
+      _pendingKey = song.uniqueKey;
+      _clock.sync(session.position);
+      positionNotifier.value = session.position;
+      state = state.copyWith(
+        queue: session.queue,
+        sources: session.sources,
+        currentIndex: session.index,
+        isShuffled: session.shuffled,
+        repeatMode: PlayRepeatMode.values.asNameMap()[session.repeatMode] ??
+            state.repeatMode,
+        position: session.position,
+        duration: song.duration,
+      );
+      if (!song.isLocal && song.hasIdentity) unawaited(_loadLyrics(song));
+      if (autoPlay) _playWhenInSight();
+    } catch (_) {
+    } finally {
+      _sessionReady = true;
+    }
+  }
+
+  void _playWhenInSight() {
+    final visible = AppVisibility.instance.visible;
+    if (visible.value) {
+      unawaited(_startPending());
+      return;
+    }
+    void onChange() {
+      if (!visible.value) return;
+      visible.removeListener(onChange);
+      unawaited(_startPending());
+    }
+
+    visible.addListener(onChange);
+  }
+
+  /// Loads the restored song, from where it was left. False if there is none.
+  Future<bool> _startPending() async {
+    final start = _pendingStart;
+    final song = state.currentSong;
+    if (start == null || song == null) return false;
+    // The queue may have changed under it: then a new song starts at the top.
+    await playIndexFrom(
+      state.currentIndex,
+      song.uniqueKey == _pendingKey ? start : Duration.zero,
+    );
+    return true;
+  }
+
+  @visibleForTesting
+  Future<void> playIndexFrom(int index, Duration start) =>
+      _loadAndPlayIndex(index, start: start);
+
+  void _keepSession(PlayerState? prev, PlayerState next) {
+    if (!_sessionReady || prev == null) return;
+    if (!identical(prev.queue, next.queue) ||
+        !identical(prev.sources, next.sources) ||
+        prev.isShuffled != next.isShuffled ||
+        prev.repeatMode != next.repeatMode) {
+      _queueSaveTimer?.cancel();
+      _queueSaveTimer = Timer(
+        const Duration(seconds: 1),
+        () => unawaited(_saveQueue()),
+      );
+    }
+    if (prev.currentIndex != next.currentIndex ||
+        !identical(prev.queue, next.queue)) {
+      unawaited(_savePlace());
+    }
+    if (prev.isPlaying != next.isPlaying) {
+      _placeSaveTimer?.cancel();
+      if (next.isPlaying) {
+        // A kill while playing in the background loses at most this much.
+        _placeSaveTimer = Timer.periodic(
+          const Duration(seconds: 15),
+          (_) => unawaited(_savePlace()),
+        );
+      } else {
+        unawaited(_savePlace());
+      }
+    }
+  }
+
+  void _saveOnHide() {
+    if (!AppVisibility.instance.visible.value) unawaited(_savePlace());
+  }
+
+  Future<void> _saveQueue() async {
+    if (!_sessionReady) return;
+    try {
+      await PlaybackSessionStore.saveQueue(
+        queue: state.queue,
+        unshuffled: _unshuffled,
+        sources: state.sources,
+        shuffled: state.isShuffled,
+        repeatMode: state.repeatMode.name,
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _savePlace() async {
+    if (!_sessionReady) return;
+    try {
+      await PlaybackSessionStore.savePlace(
+        song: state.currentSong,
+        index: state.currentIndex,
+        position: _pendingStart ?? currentPosition,
+      );
+    } catch (_) {}
+  }
+
+  /// Writes out what is still waiting, before the app goes away.
+  Future<void> _flushSession() async {
+    final queuePending = _queueSaveTimer?.isActive ?? false;
+    _queueSaveTimer?.cancel();
+    await Future.wait([
+      if (queuePending) _saveQueue(),
+      _savePlace(),
+    ]).timeout(const Duration(seconds: 2), onTimeout: () => const []);
   }
 
   Future<void> _loadSavedQuality() async {
@@ -1039,6 +1198,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
   }
 
   Future<void> disposeAudioForExit() async {
+    await _flushSession();
     _disposedForExit = true;
     ++_playRequestId;
     _activeDownloadCancel?.cancel('app_exit');
@@ -1056,16 +1216,24 @@ class PlayerNotifier extends Notifier<PlayerState> {
     state = state.copyWith(isPlaying: false, isBuffering: false);
   }
 
-  Future<void> _playLocalFile(String filePath) async {
+  Future<void> _playLocalFile(
+    String filePath, {
+    Duration start = Duration.zero,
+  }) async {
     if (_disposedForExit) return;
     if (_winMpvPlayer != null) {
       await _winMpvPlayer!.playFile(filePath);
       _winMpvPlayer!.setVolume(state.isMuted ? 0 : state.volume);
+      if (start > Duration.zero) _winMpvPlayer!.seek(start);
     } else if (_winMciPlayer != null) {
       await _winMciPlayer!.playFile(filePath);
       _winMciPlayer!.setVolume(state.isMuted ? 0 : state.volume);
+      if (start > Duration.zero) _winMciPlayer!.seek(start);
     } else {
-      await _mediaKitPlayer!.open(Media(filePath), play: true);
+      await _mediaKitPlayer!.open(
+        Media(filePath, start: start > Duration.zero ? start : null),
+        play: true,
+      );
       await _mediaKitPlayer!.setVolume(_effectivePlayerVolume * 100);
     }
   }
@@ -1074,8 +1242,13 @@ class PlayerNotifier extends Notifier<PlayerState> {
   /// must not stop the music. Beyond that the account or network is at fault.
   static const int _maxSkippedInRow = 6;
 
-  Future<void> _loadAndPlayIndex(int index, {int skipFailures = 0}) async {
+  Future<void> _loadAndPlayIndex(
+    int index, {
+    int skipFailures = 0,
+    Duration start = Duration.zero,
+  }) async {
     if (_disposedForExit || index < 0 || index >= state.queue.length) return;
+    _pendingStart = null;
     final reqId = ++_playRequestId;
     _activeDownloadCancel?.cancel('superseded');
     final cancelToken = CancelToken();
@@ -1086,8 +1259,8 @@ class PlayerNotifier extends Notifier<PlayerState> {
     }
 
     _ignoreEnginePosition = true;
-    _clock.sync(Duration.zero);
-    positionNotifier.value = Duration.zero;
+    _clock.sync(start);
+    positionNotifier.value = start;
     activeLyricIndexNotifier.value = -1;
 
     final song = state.queue[index];
@@ -1095,7 +1268,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
     _lyricsPendingKey = needsLyrics ? song.uniqueKey : null;
     state = state.copyWith(
       currentIndex: index,
-      position: Duration.zero,
+      position: start,
       duration: song.duration,
       isBuffering: true,
       loadingStatus: '正在加载...',
@@ -1119,7 +1292,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
           actualQualityLabel: lower.endsWith('.flac') ? '本地无损' : '本地音频',
           clearLoadingStatus: true,
         );
-        await _playLocalFile(song.localPath!);
+        await _playLocalFile(song.localPath!, start: start);
         ref.recordSongPlayed(song);
         return;
       }
@@ -1135,7 +1308,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
               downloadedPath.toLowerCase().endsWith('.flac') ? '已下载无损' : '已下载',
           clearLoadingStatus: true,
         );
-        await _playLocalFile(downloadedPath);
+        await _playLocalFile(downloadedPath, start: start);
         ref.recordSongPlayed(song);
         return;
       }
@@ -1230,7 +1403,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
           ),
         );
         state = state.copyWith(clearLoadingStatus: true);
-        await _playLocalFile(localFile.path);
+        await _playLocalFile(localFile.path, start: start);
         ref.recordSongPlayed(song);
       } else {
         final cacheDir = await AppPaths.getAudioCacheDir();
@@ -1252,7 +1425,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
               ),
             );
             state = state.copyWith(clearLoadingStatus: true);
-            await _playLocalFile(cachedFile.path);
+            await _playLocalFile(cachedFile.path, start: start);
             ref.recordSongPlayed(song);
             return;
           }
@@ -1262,6 +1435,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
           Media(
             info.url,
             httpHeaders: streamHeaders,
+            start: start > Duration.zero ? start : null,
           ),
           play: true,
         );
@@ -1357,6 +1531,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
   Future<void> resumePlayback() async {
     if (state.currentSong == null) return;
+    if (await _startPending()) return;
     if (Platform.isAndroid) {
       unawaited(AndroidAudioService.instance.requestAudioFocus());
     }
@@ -1394,6 +1569,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
   Future<void> togglePlayPause() async {
     if (state.currentSong == null) return;
+    if (!state.isPlaying && await _startPending()) return;
     if (_winMpvPlayer != null) {
       _winMpvPlayer!.togglePlayPause();
     } else if (_winMciPlayer != null) {
@@ -1407,6 +1583,16 @@ class PlayerNotifier extends Notifier<PlayerState> {
   }
 
   Future<void> seek(Duration position) async {
+    if (_pendingStart != null) {
+      // Not loaded yet: it will start from here.
+      _pendingStart = position;
+      _pendingKey = state.currentSong?.uniqueKey;
+      _clock.sync(position);
+      positionNotifier.value = position;
+      state = state.copyWith(position: position);
+      unawaited(_savePlace());
+      return;
+    }
     _clock.sync(position);
     _syncProgressTrackers(position);
     if (!Platform.isAndroid) {
@@ -1425,6 +1611,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
       state = state.copyWith(position: position);
     }
     pushLyricsSnapshot();
+    unawaited(_savePlace());
   }
 
   Future<void> next() async {
