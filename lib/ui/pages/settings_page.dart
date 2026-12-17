@@ -31,7 +31,7 @@ class SettingsPage extends ConsumerStatefulWidget {
 
 class _SettingsPageState extends ConsumerState<SettingsPage> {
   static const String _githubUrl = 'https://github.com/XIANG-z25/Lumen-Music';
-  static const String _appVersion = 'v1.5.1';
+  static const String _appVersion = 'v1.5.2';
 
   final TextEditingController _hexColorController = TextEditingController();
   ShortcutAction? _recordingAction;
